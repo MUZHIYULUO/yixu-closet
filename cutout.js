@@ -24,6 +24,9 @@
   let lastPoint = null;
   let applyCallback = null;
   let currentScale = 1;
+  let openToken = 0;
+  let fitBound = false;
+  let activeSyncAllowed = false;
 
   function loadImage(url) {
     return new Promise((resolve, reject) => {
@@ -156,18 +159,28 @@
     dialog.setAttribute('aria-labelledby', 'cutoutTitle');
     dialog.innerHTML = `
       <div class="dialog-head"><h2 id="cutoutTitle">抠图预览与修边</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div>
-      <p class="note cutout-tip">自动去掉与画面边界连通的纯色背景；可切换「擦除 / 恢复」在图上涂抹修边，原图会保留。</p>
-      <div class="cutout-stage"><canvas id="cutoutCanvas" aria-label="抠图预览画布"></canvas></div>
-      <div class="cutout-toolbar">
-        <button type="button" id="cutoutAuto" class="pale-btn">重新自动去底</button>
-        <button type="button" id="cutoutUndo" class="pale-btn">撤销</button>
-        <div class="cutout-modes" role="group" aria-label="修边模式">
-          <button type="button" id="cutoutModeErase" class="active" aria-pressed="true">擦除</button>
-          <button type="button" id="cutoutModeRestore" aria-pressed="false">恢复</button>
+      <div class="cutout-scroll">
+        <p class="note cutout-tip">自动去掉与画面边界连通的纯色背景；可切换「擦除 / 恢复」在图上涂抹修边，原图会保留。</p>
+        <div class="cutout-stage"><canvas id="cutoutCanvas" aria-label="抠图预览画布"></canvas></div>
+        <div class="cutout-toolbar">
+          <div class="cutout-primary-tools">
+            <button type="button" id="cutoutAuto" class="pale-btn">重新自动去底</button>
+            <button type="button" id="cutoutUndo" class="pale-btn">撤销</button>
+          </div>
+          <div class="cutout-options-row">
+            <div class="cutout-modes" role="group" aria-label="修边模式">
+              <button type="button" id="cutoutModeErase" class="active" aria-pressed="true">擦除</button>
+              <button type="button" id="cutoutModeRestore" aria-pressed="false">恢复</button>
+            </div>
+            <label class="cutout-brush"><span>笔刷</span><input type="range" id="cutoutBrush" min="8" max="90" step="2" value="32" aria-label="笔刷大小"><output id="cutoutBrushValue" for="cutoutBrush">32</output></label>
+          </div>
         </div>
-        <label class="cutout-brush">笔刷 <input type="range" id="cutoutBrush" min="8" max="90" step="2" value="32"></label>
+        <p id="cutoutHint" class="note cutout-hint" role="status"></p>
       </div>
-      <p id="cutoutHint" class="note cutout-hint" role="status"></p>
+      <label id="cutoutSyncRow" class="cutout-sync" hidden>
+        <input type="checkbox" id="cutoutSyncWardrobe">
+        <span id="cutoutSyncLabel">同时同步到衣橱中的这件衣物</span>
+      </label>
       <div class="actions">
         <button type="button" id="cutoutCancel">取消</button>
         <button type="button" id="cutoutApply" class="primary">应用抠图</button>
@@ -181,16 +194,32 @@
     dialog.querySelector('#cutoutUndo').onclick = () => undo();
     dialog.querySelector('#cutoutModeErase').onclick = () => setMode('erase');
     dialog.querySelector('#cutoutModeRestore').onclick = () => setMode('restore');
-    dialog.querySelector('#cutoutBrush').oninput = event => { brushSize = Number(event.target.value) || 32; };
+    dialog.querySelector('#cutoutBrush').oninput = event => {
+      brushSize = Number(event.target.value) || 32;
+      const output = dialog.querySelector('#cutoutBrushValue');
+      if (output) output.textContent = String(brushSize);
+    };
     dialog.querySelector('#cutoutApply').onclick = () => apply();
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
+    canvas.addEventListener('lostpointercapture', onUp);
     dialog.addEventListener('close', () => {
+      openToken += 1;
+      activeSyncAllowed = false;
       drawing = false; lastPoint = null; applyCallback = null; undoStack = [];
       if (dialog.querySelector('#cutoutHint')) dialog.querySelector('#cutoutHint').textContent = '';
     });
+    if (!fitBound) {
+      fitBound = true;
+      window.addEventListener('resize', () => {
+        if (dialog && dialog.open) requestAnimationFrame(fitCanvas);
+      });
+      window.addEventListener('orientationchange', () => {
+        if (dialog && dialog.open) setTimeout(() => requestAnimationFrame(fitCanvas), 120);
+      });
+    }
     return dialog;
   }
 
@@ -224,6 +253,8 @@
     const snap = undoStack.pop();
     if (ctx && canvas) ctx.putImageData(snap, 0, 0);
     setHint(undoStack.length ? '已撤销上一步修边' : '已回到初始抠图');
+    const btn = dialog && dialog.querySelector('#cutoutUndo');
+    if (btn) btn.disabled = !undoStack.length;
   }
 
   function runAuto() {
@@ -282,6 +313,8 @@
 
   function onDown(event) {
     if (!canvas || !origData) return;
+    if (drawing) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
     try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore */ }
     drawing = true;
@@ -301,6 +334,23 @@
     drawing = false; lastPoint = null;
     try { if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
     setHint('已修边，可继续涂抹或撤销');
+  }
+
+  function fitCanvas() {
+    if (!dialog || !canvas || !dialog.open || !canvas.width) return;
+    const stage = dialog.querySelector('.cutout-stage');
+    if (!stage) return;
+    const style = window.getComputedStyle(stage);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const availW = Math.max(120, stage.clientWidth - padX - 2);
+    const shortScreen = window.innerHeight <= 560;
+    const availH = Math.max(100, Math.min(
+      window.innerHeight * (shortScreen ? 0.25 : 0.34),
+      shortScreen ? 220 : 340
+    ));
+    const scale = Math.min(availW / canvas.width, availH / canvas.height, 1.5);
+    canvas.style.width = Math.max(1, Math.round(canvas.width * scale)) + 'px';
+    canvas.style.height = Math.max(1, Math.round(canvas.height * scale)) + 'px';
   }
 
   function encodeWithinLimit() {
@@ -331,41 +381,55 @@
     }
     const callback = applyCallback;
     applyCallback = null;
+    const syncCheck = dialog.querySelector('#cutoutSyncWardrobe');
+    const meta = { sync: Boolean(activeSyncAllowed && syncCheck && syncCheck.checked) };
     if (dialog && dialog.open) dialog.close();
-    if (callback) callback(url);
+    if (callback) callback(url, meta);
   }
 
-  async function openEditorDialog() {
-    if (!bindings) return;
-    const photo = bindings.getPhoto() || '';
-    const existing = bindings.getCutout() || '';
+  async function openEditorDialog(options) {
+    const source = options && typeof options.getPhoto === 'function' ? options : bindings;
+    if (!source) return;
+    const photo = source.getPhoto() || '';
+    const existing = source.getCutout() || '';
     if (!photo || photo.startsWith('sample:')) return;
     const dlg = ensureDialog();
-    applyCallback = bindings.setCutout;
+    const token = ++openToken;
+    applyCallback = (value, meta) => {
+      if (typeof source.setCutout === 'function') source.setCutout(value, meta || {});
+    };
+    activeSyncAllowed = Boolean(options && options.allowSync);
+    const syncRow = dlg.querySelector('#cutoutSyncRow');
+    const syncCheck = dlg.querySelector('#cutoutSyncWardrobe');
+    const syncLabel = dlg.querySelector('#cutoutSyncLabel');
+    if (syncRow) syncRow.hidden = !activeSyncAllowed;
+    if (syncCheck) syncCheck.checked = false;
+    if (syncLabel) syncLabel.textContent = (options && options.syncLabel) || '同时同步到衣橱中的这件衣物';
     undoStack = [];
     origData = null;
     setMode('erase');
     setHint('正在生成预览…');
     dialog.querySelector('#cutoutUndo').disabled = true;
-    canvas.style.width = '';
+    const scrollBox = dialog.querySelector('.cutout-scroll');
+    if (scrollBox) scrollBox.scrollTop = 0;
+    const brushOut = dialog.querySelector('#cutoutBrushValue');
+    if (brushOut) brushOut.textContent = String(brushSize);
     if (!dlg.open) dlg.showModal();
+    requestAnimationFrame(fitCanvas);
     try {
       const img = await loadImage(photo);
+      if (token !== openToken || !dialog.open) return;
       const drawn = drawImageToCanvas(img, MAX_EDGE);
       canvas.width = drawn.width;
       canvas.height = drawn.height;
       const orig = drawn.ctx.getImageData(0, 0, drawn.width, drawn.height);
       origData = orig;
       currentScale = 1;
-      // 让画布在手机/桌面弹窗内等比显示
-      const maxW = Math.min(window.innerWidth - 72, 760);
-      const maxH = Math.min(window.innerHeight * 0.42, 420);
-      const displayScale = Math.min(maxW / drawn.width, maxH / drawn.height, 1.5);
-      canvas.style.width = Math.round(drawn.width * displayScale) + 'px';
-      canvas.style.height = Math.round(drawn.height * displayScale) + 'px';
+      fitCanvas();
       if (existing) {
         try {
           const cutImg = await loadImage(existing);
+          if (token !== openToken || !dialog.open) return;
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(cutImg, 0, 0, canvas.width, canvas.height);
           setHint('已载入当前抠图；可继续擦除或恢复原图');
@@ -379,8 +443,9 @@
         ctx.putImageData(cut, 0, 0);
         setHint('已自动去底；可用「擦除 / 恢复」继续修边');
       }
+      requestAnimationFrame(fitCanvas);
     } catch {
-      setHint('无法处理这张照片，请换一张后重试。');
+      if (token === openToken && dialog.open) setHint('无法处理这张照片，请换一张后重试。');
     }
   }
 

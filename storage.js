@@ -77,6 +77,8 @@
   const MAX_ICON_DATA_CHARS = 600000;
   const MAX_OUTFIT_NAME = 30;
   const MAX_OUTFIT_ITEMS = 30;
+  const MAX_OUTFIT_IMAGE_CHARS = 3000000;
+  const MAX_OUTFIT_IMAGE_NAME = 40;
   const MAX_COVER_DATA_CHARS = 1500000;
   const BUILTIN_ICON_KEYS = [
     '上身', '下身', '外套', '内搭', '连衣裙', '半身裙', '鞋履', '包袋', '配饰',
@@ -1062,6 +1064,37 @@
 
   /* ---------------------------------- 搭配 ---------------------------------- */
 
+  function normalizeOutfitLayout(rawItem) {
+    const x = Number(rawItem.x);
+    const y = Number(rawItem.y);
+    const scale = Number(rawItem.scale);
+    const rotation = Number(rawItem.rotation);
+    if (![x, y, scale, rotation].every(Number.isFinite)) {
+      throw userError('搭配布局数据格式不正确。');
+    }
+    let normalizedRotation = ((rotation % 360) + 360) % 360;
+    if (normalizedRotation > 180) normalizedRotation -= 360;
+    let opacity = 100;
+    if (rawItem.opacity !== undefined && rawItem.opacity !== null) {
+      opacity = Number(rawItem.opacity);
+      if (!Number.isFinite(opacity)) throw userError('搭配单品透明度格式不正确。');
+      opacity = Math.max(0, Math.min(100, opacity));
+    }
+    let locked = false;
+    if (rawItem.locked !== undefined && rawItem.locked !== null) {
+      if (typeof rawItem.locked !== 'boolean') throw userError('搭配单品锁定状态格式不正确。');
+      locked = rawItem.locked;
+    }
+    return {
+      x: Math.max(0, Math.min(100, x)),
+      y: Math.max(0, Math.min(100, y)),
+      scale: Math.max(0.2, Math.min(4, scale)),
+      rotation: normalizedRotation,
+      opacity,
+      locked,
+    };
+  }
+
   function normalizeOutfit(raw) {
     if (!isPlainObject(raw)) throw userError('搭配数据格式不正确。');
     if (typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) {
@@ -1079,44 +1112,66 @@
     const items = [];
     for (const rawItem of raw.items) {
       if (!isPlainObject(rawItem)) throw userError('搭配单品数据格式不正确。');
-      if (typeof rawItem.itemId !== 'string' || !rawItem.itemId.trim()) {
-        throw userError('搭配单品缺少有效的衣物编号。');
-      }
-      if (seen.has(rawItem.itemId)) continue;
-      seen.add(rawItem.itemId);
-      const x = Number(rawItem.x);
-      const y = Number(rawItem.y);
-      const scale = Number(rawItem.scale);
-      const rotation = Number(rawItem.rotation);
-      if (![x, y, scale, rotation].every(Number.isFinite)) {
-        throw userError('搭配布局数据格式不正确。');
-      }
-      let normalizedRotation = ((rotation % 360) + 360) % 360;
-      if (normalizedRotation > 180) normalizedRotation -= 360;
-      let opacity = 100;
-      if (rawItem.opacity !== undefined && rawItem.opacity !== null) {
-        opacity = Number(rawItem.opacity);
-        if (!Number.isFinite(opacity)) {
-          throw userError('搭配单品透明度格式不正确。');
+      const hasItemId = rawItem.itemId !== undefined && rawItem.itemId !== null;
+      if (hasItemId) {
+        if (typeof rawItem.itemId !== 'string' || !rawItem.itemId.trim()) {
+          throw userError('搭配单品缺少有效的衣物编号。');
         }
-        opacity = Math.max(0, Math.min(100, opacity));
-      }
-      let locked = false;
-      if (rawItem.locked !== undefined && rawItem.locked !== null) {
-        if (typeof rawItem.locked !== 'boolean') {
-          throw userError('搭配单品锁定状态格式不正确。');
+        if (seen.has('item:' + rawItem.itemId)) continue;
+        seen.add('item:' + rawItem.itemId);
+        const piece = {
+          itemId: rawItem.itemId,
+          ...normalizeOutfitLayout(rawItem),
+        };
+        if (rawItem.cutout !== undefined && rawItem.cutout !== null) {
+          if (typeof rawItem.cutout !== 'string') throw userError('搭配抠图数据格式不正确。');
+          const cutout = rawItem.cutout.trim();
+          if (cutout) {
+            if (cutout.length > MAX_CUTOUT_DATA_CHARS || !CUTOUT_DATA_PATTERN.test(cutout)) {
+              throw userError('搭配透明抠图数据无效或过大，请重新生成。');
+            }
+            piece.cutout = cutout;
+          }
         }
-        locked = rawItem.locked;
+        items.push(piece);
+      } else {
+        if (typeof rawItem.imageId !== 'string' || !ID_PATTERN.test(rawItem.imageId)) {
+          throw userError('搭配图片图层缺少有效编号。');
+        }
+        if (seen.has('image:' + rawItem.imageId)) continue;
+        seen.add('image:' + rawItem.imageId);
+        if (typeof rawItem.image !== 'string') throw userError('搭配图片图层数据格式不正确。');
+        const image = rawItem.image.trim();
+        if (!image || image.length > MAX_OUTFIT_IMAGE_CHARS || !ICON_DATA_PATTERN.test(image)) {
+          throw userError('搭配图片图层数据无效或过大，请重新选择。');
+        }
+        const piece = {
+          imageId: rawItem.imageId,
+          image,
+          ...normalizeOutfitLayout(rawItem),
+        };
+        if (rawItem.photo !== undefined && rawItem.photo !== null && rawItem.photo !== '') {
+          if (typeof rawItem.photo !== 'string') throw userError('搭配图片原图数据格式不正确。');
+          const photo = rawItem.photo.trim();
+          if (photo) {
+            if (photo.length > MAX_OUTFIT_IMAGE_CHARS || !ICON_DATA_PATTERN.test(photo)) {
+              throw userError('搭配图片原图数据无效或过大，请重新选择。');
+            }
+            piece.photo = photo;
+          }
+        }
+        if (rawItem.name !== undefined && rawItem.name !== null && rawItem.name !== '') {
+          if (typeof rawItem.name !== 'string') throw userError('搭配图片名称格式不正确。');
+          const pieceName = rawItem.name.trim();
+          if (pieceName) {
+            if (pieceName.length > MAX_OUTFIT_IMAGE_NAME || /[\u0000-\u001f\u007f]/.test(pieceName)) {
+              throw userError('搭配图片名称不能超过 ' + MAX_OUTFIT_IMAGE_NAME + ' 个字。');
+            }
+            piece.name = pieceName;
+          }
+        }
+        items.push(piece);
       }
-      items.push({
-        itemId: rawItem.itemId,
-        x: Math.max(0, Math.min(100, x)),
-        y: Math.max(0, Math.min(100, y)),
-        scale: Math.max(0.2, Math.min(4, scale)),
-        rotation: normalizedRotation,
-        opacity,
-        locked,
-      });
       if (items.length > MAX_OUTFIT_ITEMS) {
         throw userError('一套搭配最多放入 ' + MAX_OUTFIT_ITEMS + ' 件衣物。');
       }
@@ -1305,7 +1360,7 @@
     if (!isValidLocalDate(raw.date)) throw userError('穿搭日期无效，请使用本地日期。');
     const kind = raw.kind === 'outfit' ? 'outfit' : raw.kind === 'item' ? 'item' : null;
     if (!kind) throw userError('穿搭记录类型无效。');
-    if (!Array.isArray(raw.items) || !raw.items.length) throw userError('穿搭记录至少需要一件衣物。');
+    if (!Array.isArray(raw.items)) throw userError('穿搭记录至少需要一件衣物。');
     if (raw.items.length > MAX_WEAR_ITEMS) throw userError('单次穿搭记录最多 ' + MAX_WEAR_ITEMS + ' 件衣物。');
     if (kind === 'item' && raw.items.length !== 1) throw userError('单件记录只能包含一件衣物。');
     const seen = new Set();
@@ -1323,7 +1378,6 @@
       seen.add(entry.itemId);
       items.push({ itemId: entry.itemId, name });
     }
-    if (!items.length) throw userError('穿搭记录至少需要一件衣物。');
     const result = { id: raw.id, date: raw.date, kind, items };
     if (kind === 'outfit') {
       if (typeof raw.outfitId === 'string' && raw.outfitId.trim()) {
@@ -1335,6 +1389,9 @@
         if (outfitName.length > 30 || /[\u0000-\u001f\u007f]/.test(outfitName)) throw userError('搭配名称无效。');
         result.outfitName = outfitName;
       }
+    }
+    if (!items.length && !(kind === 'outfit' && raw.items.length === 0 && (result.outfitId || result.outfitName))) {
+      throw userError('穿搭记录至少需要一件衣物。');
     }
     if (raw.note !== undefined && raw.note !== null) {
       if (typeof raw.note !== 'string') throw userError('穿搭备注必须是文本。');

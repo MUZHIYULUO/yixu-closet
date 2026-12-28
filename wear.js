@@ -1,5 +1,5 @@
 /*
- * 衣序 · 穿搭日历与闲置提醒（wear.js）
+ * 衣序 · 穿搭日历与闲置统计（wear.js）
  * 本地日期补记单件/整套穿搭，可修改/删除；记录衣物 ID 与名称快照；同件每天只记一次。
  * 闲置天数默认 30 天可调；从未记录过的衣物在「闲置」页单独列出。全部离线运行。
  */
@@ -16,8 +16,7 @@
   let dataItems = [];
   let dataOutfits = [];
   let selectedDate = '';
-  let viewYear = 0;
-  let viewMonth = 0;
+  let viewMode = 'week';
   let editingId = null;
   let editingRecord = null;
   let pickerMode = 'item';
@@ -31,6 +30,32 @@
     return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() };
   }
   function todayString() { const t = todayParts(); return formatDate(t.year, t.month, t.day); }
+  function dateToText(d) { return formatDate(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
+  function addDays(dateText, offset) {
+    const p = parseDateString(dateText) || todayParts();
+    const d = dateFromParts(p.year, p.month, p.day);
+    d.setDate(d.getDate() + offset);
+    return dateToText(d);
+  }
+  function weekStartOf(dateText) {
+    const p = parseDateString(dateText) || todayParts();
+    const d = dateFromParts(p.year, p.month, p.day);
+    d.setDate(d.getDate() - d.getDay());
+    return dateToText(d);
+  }
+  function shortDateLabel(dateText, withYear) {
+    const p = parseDateString(dateText) || todayParts();
+    return (withYear ? p.year + '年' : '') + p.month + '月' + p.day + '日';
+  }
+  function weekRangeLabel(startText) {
+    const endText = addDays(startText, 6);
+    const a = parseDateString(startText);
+    const b = parseDateString(endText);
+    if (a && b && a.year === b.year) {
+      return a.year + '年' + a.month + '月' + a.day + '日–' + b.month + '月' + b.day + '日';
+    }
+    return shortDateLabel(startText, true) + '–' + shortDateLabel(endText, true);
+  }
   function parseDateString(value) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
     if (!match) return null;
@@ -115,20 +140,26 @@
     dialog.className = 'wear-dialog';
     dialog.setAttribute('aria-labelledby', 'wearDialogTitle');
     dialog.innerHTML = `
-      <div class="dialog-head"><h2 id="wearDialogTitle">穿搭日历</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div>
-      <div class="wear-tabs" role="tablist" aria-label="穿搭日历视图">
-        <button type="button" id="wearTabCalendar" class="wear-tab active" role="tab" aria-selected="true">日历</button>
-        <button type="button" id="wearTabIdle" class="wear-tab" role="tab" aria-selected="false">闲置</button>
+      <div class="wear-topbar">
+        <h2 id="wearDialogTitle">穿搭日历</h2>
+        <div class="wear-tabs" role="tablist" aria-label="穿搭日历视图">
+          <button type="button" id="wearTabCalendar" class="wear-tab active" role="tab" aria-selected="true">日历</button>
+          <button type="button" id="wearTabIdle" class="wear-tab" role="tab" aria-selected="false">闲置</button>
+        </div>
+        <button type="button" class="icon-btn wear-close" data-close aria-label="关闭">×</button>
       </div>
       <div id="wearCalendarPane" class="wear-calendar-pane">
         <div class="wear-month-bar">
-          <button type="button" id="wearPrevMonth" class="icon-btn" aria-label="上个月">‹</button>
+          <button type="button" id="wearPrevMonth" class="icon-btn" aria-label="上一周">‹</button>
           <strong id="wearMonthLabel"></strong>
-          <button type="button" id="wearNextMonth" class="icon-btn" aria-label="下个月">›</button>
-          <button type="button" id="wearToday" class="pale-btn">本月</button>
+          <button type="button" id="wearNextMonth" class="icon-btn" aria-label="下一周">›</button>
+        </div>
+        <div class="wear-cal-tools">
+          <button type="button" id="wearToday" class="pale-btn">回今天</button>
+          <button type="button" id="wearViewToggle" class="pale-btn" aria-expanded="false">展开整月</button>
         </div>
         <div class="wear-weekdays" aria-hidden="true">${WEEKDAYS.map(day => '<span>' + day + '</span>').join('')}</div>
-        <div id="wearGrid" class="wear-grid" aria-label="穿搭日历月份"></div>
+        <div id="wearGrid" class="wear-grid week-view" aria-label="穿搭日历"></div>
         <div class="wear-day-head">
           <strong id="wearDayTitle"></strong>
           <input type="date" id="wearDateInput" aria-label="选择日期">
@@ -142,36 +173,38 @@
         <p id="wearStatus" class="note" role="status"></p>
       </div>
       <div id="wearIdlePane" class="wear-idle-pane" hidden>
-        <label class="wear-idle-setting">闲置提醒天数
+        <label class="wear-idle-setting">闲置统计阈值
           <input type="number" id="wearIdleDays" min="1" max="3650" step="1" inputmode="numeric" aria-label="闲置天数">
           <span>天</span>
         </label>
-        <p class="note">超过设定天数未记录穿着的衣物列入闲置；从未记录过的衣物单独列出。</p>
-        <h3 id="wearIdleTitle">闲置超过 30 天</h3>
+        <p class="note">达到设定天数未记录穿着的衣物列入闲置统计；从未记录过的衣物单独列出；仅本机展示，不会推送。</p>
+        <h3 id="wearIdleTitle">闲置达到 30 天</h3>
         <div id="wearIdleList" class="wear-item-grid"></div>
         <h3>未记录穿着</h3>
         <div id="wearUnloggedList" class="wear-item-grid"></div>
       </div>
-      <p id="wearError" class="error" role="alert"></p>
-      <div class="actions"><button type="button" data-close>关闭</button></div>`;
+      <p id="wearError" class="error" role="alert"></p>`;
     document.body.appendChild(dialog);
     dialog.querySelectorAll('[data-close]').forEach(btn => { btn.onclick = () => dialog.close(); });
     dialog.querySelector('#wearTabCalendar').onclick = () => { activeTab = 'calendar'; render(); };
     dialog.querySelector('#wearTabIdle').onclick = () => { activeTab = 'idle'; render(); };
-    dialog.querySelector('#wearPrevMonth').onclick = () => { shiftMonth(-1); };
-    dialog.querySelector('#wearNextMonth').onclick = () => { shiftMonth(1); };
+    dialog.querySelector('#wearPrevMonth').onclick = () => { shiftPeriod(-1); };
+    dialog.querySelector('#wearNextMonth').onclick = () => { shiftPeriod(1); };
     dialog.querySelector('#wearToday').onclick = () => {
-      const t = todayParts();
-      viewYear = t.year; viewMonth = t.month;
       selectedDate = todayString();
       render();
+    };
+    dialog.querySelector('#wearViewToggle').onclick = () => {
+      viewMode = viewMode === 'week' ? 'month' : 'week';
+      render();
+      const pane = dialog.querySelector('#wearCalendarPane');
+      if (pane) pane.scrollTop = 0;
     };
     dialog.querySelector('#wearDateInput').onchange = event => {
       const text = event.target.value;
       const parts = parseDateString(text);
       if (!parts) { event.target.value = selectedDate; return; }
       selectedDate = text;
-      viewYear = parts.year; viewMonth = parts.month;
       render();
     };
     dialog.querySelector('#wearAddItem').onclick = () => openWearPicker('item');
@@ -185,11 +218,18 @@
     return dialog;
   }
 
-  function shiftMonth(delta) {
-    let year = viewYear, month = viewMonth + delta;
-    if (month < 1) { month = 12; year -= 1; }
-    if (month > 12) { month = 1; year += 1; }
-    viewYear = year; viewMonth = month;
+  function shiftPeriod(delta) {
+    const p = parseDateString(selectedDate) || todayParts();
+    let d;
+    if (viewMode === 'week') {
+      d = dateFromParts(p.year, p.month, p.day);
+      d.setDate(d.getDate() + delta * 7);
+    } else {
+      const monthIndex = p.month - 1 + delta;
+      const lastDay = new Date(p.year, monthIndex + 1, 0).getDate();
+      d = new Date(p.year, monthIndex, Math.min(p.day, lastDay));
+    }
+    selectedDate = dateToText(d);
     render();
   }
 
@@ -209,57 +249,247 @@
     return records.filter(record => record && record.date === date).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   }
 
-  function renderCalendar() {
-    const label = dialog.querySelector('#wearMonthLabel');
-    label.textContent = viewYear + ' 年 ' + viewMonth + ' 月';
-    const grid = dialog.querySelector('#wearGrid');
-    grid.replaceChildren();
-    const firstWeekday = dateFromParts(viewYear, viewMonth, 1).getDay();
-    const daysInMonth = new Date(viewYear, viewMonth, 0).getDate();
-    const today = todayString();
-    for (let i = 0; i < firstWeekday; i++) {
-      const blank = document.createElement('span');
-      blank.className = 'wear-day-blank';
-      grid.append(blank);
+  function addDayCell(grid, dateText, today, dayNumber, parts) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wear-day';
+    btn.dataset.date = dateText;
+    btn.setAttribute('aria-label', dateText);
+    const dayRecords = recordsForDate(dateText);
+    if (dateText === selectedDate) btn.classList.add('selected');
+    if (dateText === today) btn.classList.add('today');
+    if (dayRecords.length) btn.classList.add('has-records');
+    const p = parseDateString(dateText);
+    if (viewMode === 'week' && p && parts && p.month !== parts.month) btn.classList.add('other-month');
+    const num = document.createElement('span');
+    num.className = 'wear-day-number';
+    num.textContent = String(dayNumber);
+    btn.append(num);
+    if (viewMode === 'week' && p && p.day === 1 && dayNumber === 1) {
+      const month = document.createElement('span');
+      month.className = 'wear-day-sub';
+      month.textContent = p.month + '月';
+      btn.append(month);
     }
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dateText = formatDate(viewYear, viewMonth, day);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'wear-day';
-      btn.dataset.date = dateText;
-      btn.setAttribute('aria-label', dateText);
-      const dayRecords = recordsForDate(dateText);
-      if (dateText === selectedDate) btn.classList.add('selected');
-      if (dateText === today) btn.classList.add('today');
-      if (dayRecords.length) btn.classList.add('has-records');
-      const num = document.createElement('span');
-      num.className = 'wear-day-number';
-      num.textContent = String(day);
-      btn.append(num);
-      if (dayRecords.length) {
-        const dot = document.createElement('span');
-        dot.className = 'wear-day-dot';
-        dot.textContent = dayRecords.length > 9 ? '9+' : String(dayRecords.length);
-        btn.append(dot);
+    if (dayRecords.length) {
+      const dot = document.createElement('span');
+      dot.className = 'wear-day-dot';
+      dot.textContent = dayRecords.length > 9 ? '9+' : String(dayRecords.length);
+      btn.append(dot);
+    }
+    btn.onclick = () => {
+      selectedDate = dateText;
+      render();
+    };
+    grid.append(btn);
+  }
+
+  function renderCalendar() {
+    const parts = parseDateString(selectedDate) || todayParts();
+    const label = dialog.querySelector('#wearMonthLabel');
+    const grid = dialog.querySelector('#wearGrid');
+    const prev = dialog.querySelector('#wearPrevMonth');
+    const next = dialog.querySelector('#wearNextMonth');
+    const toggle = dialog.querySelector('#wearViewToggle');
+    const today = todayString();
+    grid.replaceChildren();
+    if (viewMode === 'week') {
+      const start = weekStartOf(selectedDate);
+      label.textContent = weekRangeLabel(start);
+      grid.className = 'wear-grid week-view';
+      grid.setAttribute('aria-label', '穿搭日历周视图');
+      prev.setAttribute('aria-label', '上一周');
+      next.setAttribute('aria-label', '下一周');
+      toggle.textContent = '展开整月';
+      toggle.setAttribute('aria-expanded', 'false');
+      for (let i = 0; i < 7; i++) {
+        const dateText = addDays(start, i);
+        const p = parseDateString(dateText);
+        addDayCell(grid, dateText, today, p ? p.day : 1, parts);
       }
-      btn.onclick = () => {
-        selectedDate = dateText;
-        render();
-      };
-      grid.append(btn);
+    } else {
+      const firstWeekday = dateFromParts(parts.year, parts.month, 1).getDay();
+      const daysInMonth = new Date(parts.year, parts.month, 0).getDate();
+      label.textContent = parts.year + ' 年 ' + parts.month + ' 月';
+      grid.className = 'wear-grid month-view';
+      grid.setAttribute('aria-label', '穿搭日历月视图');
+      prev.setAttribute('aria-label', '上个月');
+      next.setAttribute('aria-label', '下个月');
+      toggle.textContent = '收起整月';
+      toggle.setAttribute('aria-expanded', 'true');
+      for (let i = 0; i < firstWeekday; i++) {
+        const blank = document.createElement('span');
+        blank.className = 'wear-day-blank';
+        grid.append(blank);
+      }
+      for (let day = 1; day <= daysInMonth; day++) {
+        addDayCell(grid, formatDate(parts.year, parts.month, day), today, day, parts);
+      }
     }
     const dateInput = dialog.querySelector('#wearDateInput');
-    if (dateInput.value !== selectedDate) dateInput.value = selectedDate;
+    if (dateInput && dateInput.value !== selectedDate) dateInput.value = selectedDate;
+  }
+
+  function findDataItem(id) {
+    return dataItems.find(item => item.id === id) || null;
+  }
+  function findDataOutfit(id) {
+    return dataOutfits.find(outfit => outfit.id === id) || null;
+  }
+  function makeHeroMedia(src, item, onError) {
+    if (!src) return null;
+    const box = document.createElement('div');
+    box.className = 'wear-day-hero-media';
+    if (src.startsWith('sample:') && typeof window.picture === 'function') {
+      box.classList.add('is-sample');
+      box.append(window.picture(src));
+      return box;
+    }
+    const img = new Image();
+    img.alt = item ? item.name : '';
+    img.loading = 'lazy';
+    img.onerror = () => {
+      box.classList.add('is-error');
+      if (typeof onError === 'function') onError();
+    };
+    img.src = src;
+    box.append(img);
+    return box;
+  }
+  function buildRecordHero(record) {
+    const hero = document.createElement('div');
+    hero.className = 'wear-day-hero';
+    let fallbackUsed = false;
+    const fallback = () => {
+      if (fallbackUsed) return;
+      fallbackUsed = true;
+      hero.replaceChildren();
+      hero.classList.add('is-empty');
+      const empty = document.createElement('span');
+      empty.className = 'wear-day-hero-empty';
+      if (typeof window.icon === 'function') {
+        const ic = document.createElement('span');
+        ic.className = 'wear-day-hero-icon';
+        ic.innerHTML = window.icon('hanger');
+        empty.append(ic);
+      }
+      const label = document.createElement('span');
+      label.className = 'wear-day-hero-empty-text';
+      const names = (record.items || []).map(entry => entry.name).filter(Boolean).join('、');
+      label.textContent = record.kind === 'outfit'
+        ? ((record.outfitName || '整套搭配') + ' · 图片暂不可用')
+        : ((names || '衣物') + ' · 图片暂不可用');
+      empty.append(label);
+      hero.append(empty);
+    };
+    if (record.kind === 'outfit') {
+      const outfit = findDataOutfit(record.outfitId);
+      if (outfit) {
+        const map = new Map(dataItems.map(item => [item.id, item]));
+        let thumb = null;
+        if (typeof window.yixuOutfitThumbnail === 'function') {
+          thumb = window.yixuOutfitThumbnail(outfit, id => map.get(id) || null);
+        }
+        if (thumb) {
+          const img = thumb.querySelector('img');
+          const board = thumb.querySelector('.outfit-board');
+          if (img || board) {
+            thumb.classList.add('wear-day-hero-outfit');
+            if (img) {
+              img.loading = 'lazy';
+              img.alt = outfit.name || '';
+              img.onerror = () => fallback();
+            }
+            hero.append(thumb);
+            return hero;
+          }
+        }
+      }
+      const visuals = [];
+      for (const entry of record.items || []) {
+        const item = findDataItem(entry.itemId);
+        const src = item ? itemImage(item) : '';
+        if (src) visuals.push({ src, item });
+      }
+      if (visuals.length === 1) {
+        const media = makeHeroMedia(visuals[0].src, visuals[0].item, fallback);
+        if (media) {
+          media.classList.add('is-item-photo');
+          hero.append(media);
+          return hero;
+        }
+      }
+      if (visuals.length > 1) {
+        const collage = document.createElement('div');
+        collage.className = 'wear-day-hero-collage';
+        for (const visual of visuals.slice(0, 4)) {
+          const cell = document.createElement('div');
+          cell.className = 'wear-day-hero-collage-cell';
+          const media = makeHeroMedia(visual.src, visual.item, () => {
+            cell.remove();
+            if (!collage.children.length) fallback();
+          });
+          if (media) {
+            cell.append(media);
+            collage.append(cell);
+          }
+        }
+        if (collage.children.length) {
+          hero.append(collage);
+          return hero;
+        }
+      }
+      fallback();
+      return hero;
+    }
+    const entry = (record.items || [])[0] || null;
+    const item = entry ? findDataItem(entry.itemId) : null;
+    const src = item ? itemImage(item) : '';
+    if (src) {
+      const media = makeHeroMedia(src, item, fallback);
+      if (media) {
+        media.classList.add('is-item-photo');
+        hero.append(media);
+        return hero;
+      }
+    }
+    fallback();
+    return hero;
+  }
+  function openRecordTarget(record) {
+    if (record.kind === 'outfit') {
+      const outfit = findDataOutfit(record.outfitId);
+      if (outfit && typeof window.openOutfitView === 'function') {
+        window.openOutfitView(outfit.id);
+        return;
+      }
+    } else {
+      const entry = (record.items || [])[0];
+      const item = entry ? findDataItem(entry.itemId) : null;
+      if (item && typeof window.openItemDetail === 'function') {
+        window.openItemDetail(item.id);
+        return;
+      }
+    }
+    for (const entry of record.items || []) {
+      const item = findDataItem(entry.itemId);
+      if (item && typeof window.openItemDetail === 'function') {
+        window.openItemDetail(item.id);
+        return;
+      }
+    }
+    if (typeof window.toast === 'function') window.toast('对应的搭配或衣物已不存在，可点「修改」调整记录');
   }
 
   function renderDay() {
     const list = dialog.querySelector('#wearDayList');
     list.replaceChildren();
     const parts = parseDateString(selectedDate) || todayParts();
-    document.getElementById('wearDayTitle').textContent = selectedDate + '（周' + WEEKDAYS[dateFromParts(parts.year, parts.month, parts.day).getDay()] + '）';
+    const today = todayParts();
+    const yearPrefix = parts.year !== today.year ? parts.year + '年' : '';
+    document.getElementById('wearDayTitle').textContent = yearPrefix + parts.month + '月' + parts.day + '日 周' + WEEKDAYS[dateFromParts(parts.year, parts.month, parts.day).getDay()];
     const dayRecords = recordsForDate(selectedDate);
-    document.getElementById('wearDayCount').textContent = dayRecords.length ? '已记录 ' + dayRecords.length + ' 条' : '当天还没有记录';
+    document.getElementById('wearDayCount').textContent = dayRecords.length ? dayRecords.length + ' 条' : '未记录';
     if (!dayRecords.length) {
       const empty = document.createElement('p');
       empty.className = 'note wear-day-empty';
@@ -271,6 +501,8 @@
       const card = document.createElement('div');
       card.className = 'wear-entry';
       card.dataset.wearId = record.id;
+      card.title = '点击查看' + (record.kind === 'outfit' ? '整套搭配' : '衣物详情');
+      card.append(buildRecordHero(record));
       const head = document.createElement('div');
       head.className = 'wear-entry-head';
       const badge = document.createElement('span');
@@ -279,7 +511,9 @@
       const title = document.createElement('strong');
       title.className = 'wear-entry-title';
       const names = (record.items || []).map(entry => entry.name).filter(Boolean).join('、');
-      title.textContent = record.kind === 'outfit' ? (record.outfitName ? record.outfitName + ' · ' + names : names) : names;
+      title.textContent = record.kind === 'outfit'
+        ? [record.outfitName || '整套搭配', names].filter(Boolean).join(' · ')
+        : names;
       head.append(badge, title);
       card.append(head);
       if (record.note) {
@@ -314,7 +548,7 @@
       };
       actions.append(edit, del);
       card.append(actions);
-      card.onclick = () => openEditDialog(record);
+      card.onclick = () => openRecordTarget(record);
       list.append(card);
     }
   }
@@ -342,7 +576,7 @@
   function renderIdle() {
     const idleInput = dialog.querySelector('#wearIdleDays');
     if (idleInput && document.activeElement !== idleInput) idleInput.value = String(idleDays);
-    document.getElementById('wearIdleTitle').textContent = '闲置超过 ' + idleDays + ' 天';
+    document.getElementById('wearIdleTitle').textContent = '闲置达到 ' + idleDays + ' 天';
     const idleBox = document.getElementById('wearIdleList');
     const unloggedBox = document.getElementById('wearUnloggedList');
     idleBox.replaceChildren();
@@ -373,7 +607,7 @@
     } else {
       const empty = document.createElement('p');
       empty.className = 'note wear-empty';
-      empty.textContent = '暂无超过 ' + idleDays + ' 天未穿的已记录衣物。';
+      empty.textContent = '暂无达到 ' + idleDays + ' 天未穿的已记录衣物。';
       idleBox.append(empty);
     }
     if (unlogged.length) {
@@ -411,8 +645,9 @@
   async function openWear(tab) {
     const t = todayParts();
     if (!dialog) {
-      viewYear = t.year; viewMonth = t.month; selectedDate = todayString();
+      selectedDate = todayString();
     }
+    viewMode = 'week';
     activeTab = tab === 'idle' ? 'idle' : 'calendar';
     const dlg = ensureDialog();
     setError(dlg.querySelector('#wearError'), '');
@@ -436,7 +671,7 @@
     pickerDialog.setAttribute('aria-labelledby', 'wearPickerTitle');
     pickerDialog.innerHTML = `
       <div class="dialog-head"><h2 id="wearPickerTitle">选择衣物</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div>
-      <p id="wearPickerTip" class="note"></p>
+      <p id="wearPickerTip" class="note wear-picker-tip"></p>
       <div id="wearPickerList" class="wear-pick-list"></div>
       <p id="wearPickerError" class="error" role="alert"></p>
       <div class="actions"><button type="button" data-close>取消</button></div>`;
@@ -445,9 +680,6 @@
     return pickerDialog;
   }
 
-  function pickerItemsFor(mode, outfit) {
-    if (mode === 'item') return dataItems.map(item => ({ item, snapshot: { itemId: item.id, name: item.name } }));
-  }
   function outfitSnapshot(outfit) {
     const entries = [];
     for (const piece of outfit.items || []) {
@@ -455,6 +687,36 @@
       if (item) entries.push({ itemId: item.id, name: item.name });
     }
     return entries;
+  }
+
+  function makeOutfitPickThumb(outfit) {
+    const wrap = document.createElement('div');
+    wrap.className = 'wear-pick-outfit-thumb-wrap';
+    const isCover = Boolean(outfit.cover && outfit.cover.kind === 'photo' && outfit.cover.src);
+    let thumb = null;
+    if (typeof window.yixuOutfitThumbnail === 'function') {
+      const map = new Map(dataItems.map(item => [item.id, item]));
+      thumb = window.yixuOutfitThumbnail(outfit, id => map.get(id) || null);
+    }
+    if (!thumb) {
+      thumb = document.createElement('div');
+      thumb.className = 'outfit-thumb';
+      if (isCover) {
+        const img = new Image(); img.alt = ''; img.src = outfit.cover.src; thumb.append(img);
+      } else {
+        const empty = document.createElement('span');
+        empty.className = 'outfit-thumb-empty';
+        empty.textContent = '搭配布局';
+        thumb.append(empty);
+      }
+    }
+    thumb.classList.add('wear-pick-outfit-thumb');
+    wrap.append(thumb);
+    const badge = document.createElement('span');
+    badge.className = 'wear-pick-badge';
+    badge.textContent = isCover ? '相册封面' : '完整布局';
+    wrap.append(badge);
+    return wrap;
   }
 
   async function addWearRecord(record, pickerErrorEl) {
@@ -479,6 +741,7 @@
     const error = dlg.querySelector('#wearPickerError');
     setError(error, '');
     list.replaceChildren();
+    list.classList.toggle('wear-outfit-list', mode === 'outfit');
     dlg.querySelector('#wearPickerTitle').textContent = mode === 'outfit' ? '选择整套搭配' : '选择单件衣物';
     dlg.querySelector('#wearPickerTip').textContent = '记录在 ' + selectedDate + '；同件衣物每天只能记录一次。';
     if (mode === 'item') {
@@ -523,12 +786,19 @@
         btn.type = 'button';
         btn.className = 'wear-pick-outfit';
         btn.dataset.outfitId = outfit.id;
+        btn.title = outfit.name;
+        btn.setAttribute('aria-label', '选择整套搭配：' + outfit.name);
+        btn.append(makeOutfitPickThumb(outfit));
         const name = document.createElement('strong');
+        name.className = 'wear-pick-outfit-name';
         name.textContent = outfit.name;
         const meta = document.createElement('small');
-        meta.textContent = entries.length ? entries.map(entry => entry.name).join('、') : '暂无可记录衣物';
+        meta.className = 'wear-pick-outfit-meta';
+        const imageCount = (outfit.items || []).filter(piece => piece && !piece.itemId && piece.image).length;
+        meta.textContent = entries.length
+          ? entries.map(entry => entry.name).join('、') + (imageCount ? ' · 另含 ' + imageCount + ' 张图片图层' : '')
+          : (imageCount ? '纯图片搭配（' + imageCount + ' 张图片图层）' : (outfit.cover && outfit.cover.kind === 'photo' ? '相册封面搭配' : '整套搭配'));
         btn.append(name, meta);
-        btn.disabled = !entries.length;
         btn.onclick = () => {
           addWearRecord({
             id: newWearId(), date: selectedDate, kind: 'outfit',
@@ -585,7 +855,10 @@
       setError(error, '');
       const dateText = editDialog.querySelector('#wearEditDate').value;
       if (!parseDateString(dateText)) { setError(error, '请选择有效日期。'); return; }
-      if (!editingRecord.items.length) { setError(error, '至少保留一件衣物；不需要可删除整条记录。'); return; }
+      if (!editingRecord.items.length && !(editingRecord.kind === 'outfit' && (editingRecord.outfitId || editingRecord.outfitName))) {
+        setError(error, '至少保留一件衣物；不需要可删除整条记录。');
+        return;
+      }
       const updated = {
         id: editingRecord.id,
         date: dateText,
@@ -630,7 +903,9 @@
     if (!editingRecord || !editingRecord.items.length) {
       const note = document.createElement('span');
       note.className = 'note';
-      note.textContent = '没有衣物了，请删除整条记录。';
+      note.textContent = editingRecord && editingRecord.kind === 'outfit'
+        ? '纯图片搭配没有关联衣物；仍可修改日期/备注或删除整条记录。'
+        : '没有衣物了，请删除整条记录。';
       box.append(note);
       return;
     }
@@ -723,7 +998,7 @@
     const label = document.createElement('label');
     label.className = 'wear-setting-label';
     const text = document.createElement('span');
-    text.textContent = '闲置判定天数';
+    text.textContent = '闲置统计阈值';
     const input = document.createElement('input');
     input.type = 'number'; input.id = 'settingsIdleDays'; input.min = '1'; input.max = '3650'; input.step = '1'; input.inputMode = 'numeric';
     input.value = String(idleDays);
@@ -740,7 +1015,7 @@
     openBtn.onclick = () => { if (panel.open) panel.close(); openWear('calendar'); };
     const tip = document.createElement('p');
     tip.className = 'note';
-    tip.textContent = '默认 30 天；超过设定天数未穿列入闲置，未记录过的衣物单独列出。';
+    tip.textContent = '默认 30 天；达到设定天数未穿列入闲置统计，未记录过的衣物单独列出；仅本机展示，不会推送。';
     label.append(text, input, unit);
     box.append(title, label, tip, openBtn);
     content.appendChild(box);

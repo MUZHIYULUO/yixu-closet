@@ -1512,3 +1512,389 @@ html[data-ios-mode="other"] #outfitName { font-size: 16px; }
   .wear-pick-item, .wear-pick-outfit { min-height: 48px; }
   .wear-day-actions button { min-height: 46px; }
 }
+
+/* 1.5.0 修复：小屏弹层滚动、固定操作区、管理分组行布局、整套缩略图 */
+.outfit-card { align-items: stretch; }
+.outfit-card-info { width: 100%; max-width: 100%; }
+.cutout-tools .pale-btn {
+  flex: 1 1 auto; width: auto; height: auto; min-height: 40px; max-width: 100%;
+  padding: 0 14px; border-radius: 20px; background: var(--soft); color: var(--accent);
+  font-size: 13px; font-weight: 600; white-space: normal;
+}
+.cutout-dialog { width: min(94vw, 720px); max-height: min(88vh, 88dvh); }
+.wear-dialog { width: min(94vw, 560px); max-height: min(90vh, 90dvh); }
+.wear-picker-dialog { width: min(94vw, 680px); max-height: min(90vh, 90dvh); }
+.wear-edit-dialog { width: min(94vw, 520px); max-height: min(88vh, 88dvh); }
+.outfit-group-dialog { width: min(94vw, 520px); max-height: min(88vh, 88dvh); }
+.cutout-dialog[open], .wear-dialog[open], .wear-picker-dialog[open],
+.wear-edit-dialog[open], .outfit-group-dialog[open] {
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.cutout-dialog > .dialog-head, .cutout-dialog > .actions,
+.outfit-group-dialog > .dialog-head, .outfit-group-dialog > .error, .outfit-group-dialog > .actions,
+.wear-dialog > .dialog-head, .wear-dialog > .wear-tabs, .wear-dialog > #wearError, .wear-dialog > .actions,
+.wear-picker-dialog > .dialog-head, .wear-picker-dialog > .wear-picker-tip,
+.wear-picker-dialog > #wearPickerError, .wear-picker-dialog > .actions,
+.wear-edit-dialog > .dialog-head, .wear-edit-dialog > #wearEditError, .wear-edit-dialog > .actions {
+  flex: 0 0 auto;
+}
+/* 管理分组 */
+.outfit-group-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 0 2px 4px;
+}
+.outfit-group-tip { margin: 0 0 4px; line-height: 1.6; }
+.outfit-group-add-row { display: flex; align-items: stretch; gap: 8px; margin: 10px 0 12px; }
+.outfit-group-add-row input {
+  flex: 1 1 auto; width: auto; min-width: 0; min-height: 42px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 16px;
+}
+.outfit-group-add-row button {
+  flex: 0 0 auto; width: auto; height: auto; min-height: 42px; padding: 0 14px;
+  border-radius: 21px; background: var(--accent); color: var(--accent-ink);
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.outfit-group-list { display: grid; gap: 8px; }
+.outfit-group-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+  gap: 6px; padding: 7px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface);
+}
+.outfit-group-name-input {
+  width: 100%; min-width: 0; min-height: 40px; padding: 0 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); font-size: 16px;
+}
+.outfit-group-row button {
+  flex: none; width: auto; height: auto; min-height: 40px; padding: 0 11px;
+  border-radius: 20px; font-size: 13px; font-weight: 600;
+  background: var(--soft); color: var(--accent); white-space: nowrap;
+}
+.outfit-group-row button.danger { background: transparent; color: var(--danger); border: 1px solid var(--line); }
+.outfit-group-dialog > .error { margin: 6px 2px 0; }
+.outfit-group-dialog > .actions { margin-top: 10px; justify-content: flex-end; padding-top: 0; }
+/* 抠图弹层 */
+.cutout-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding: 0 2px 4px;
+}
+.cutout-tip { margin: 0 0 8px; line-height: 1.6; }
+.cutout-stage {
+  display: flex; align-items: center; justify-content: center; width: 100%; flex: none;
+  box-sizing: border-box; padding: 10px; min-height: 150px; max-height: none; overflow: hidden;
+}
+#cutoutCanvas { max-width: 100%; }
+.cutout-toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 10px 0 4px; }
+.cutout-primary-tools { display: flex; gap: 8px; }
+.cutout-primary-tools .pale-btn {
+  flex: 1 1 0; width: auto; height: auto; min-height: 42px; padding: 0 12px; border-radius: 21px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+  font-size: 14px; font-weight: 600; white-space: normal;
+}
+#cutoutAuto { background: var(--soft); color: var(--accent); border-color: transparent; }
+.cutout-primary-tools .pale-btn:disabled { opacity: .45; }
+.cutout-options-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cutout-modes {
+  display: inline-flex; gap: 4px; padding: 3px; border-radius: 20px; background: var(--soft); flex: none;
+}
+.cutout-modes button {
+  min-height: 38px; padding: 0 16px; border-radius: 17px; font-size: 14px;
+  font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.cutout-modes button.active { background: var(--accent); color: var(--accent-ink); }
+.cutout-brush {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 140px; min-width: 0;
+  font-size: 13px; color: var(--muted); font-weight: 500;
+}
+.cutout-brush > span { flex: none; }
+.cutout-brush input { flex: 1 1 auto; width: auto; min-width: 0; height: 32px; margin: 0; accent-color: var(--accent); }
+.cutout-brush output { flex: none; min-width: 26px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.cutout-hint { margin: 6px 0 2px; min-height: 18px; }
+.cutout-dialog > .actions { padding-top: 8px; }
+/* 穿搭日历滚动区：弹层固定头尾，中间内容独立上下滚动 */
+.wear-tabs { flex: none; align-self: flex-start; margin-bottom: 10px; }
+#wearCalendarPane:not([hidden]), #wearIdlePane:not([hidden]) {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 0 2px 8px;
+}
+#wearCalendarPane[hidden], #wearIdlePane[hidden] { display: none !important; }
+.wear-dialog > #wearError { margin: 4px 2px 0; }
+.wear-dialog > .actions { padding-top: 8px; }
+/* 补记整套：真实搭配缩略图 + 名称完整可见 */
+.wear-picker-tip { margin: 0 0 8px; line-height: 1.55; }
+.wear-pick-list {
+  display: flex; flex-wrap: wrap; align-content: flex-start; align-items: stretch; gap: 8px;
+  flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+  padding: 2px 2px 6px; align-content: start;
+}
+.wear-pick-list .wear-pick-item {
+  flex: 0 0 calc((100% - 16px) / 3); width: calc((100% - 16px) / 3);
+}
+.wear-pick-list.wear-outfit-list {
+  display: flex; flex-wrap: wrap; align-content: flex-start; align-items: stretch; gap: 8px;
+}
+.wear-pick-list.wear-outfit-list .wear-pick-outfit {
+  flex: 0 0 calc((100% - 16px) / 3); width: calc((100% - 16px) / 3);
+}
+.wear-pick-item, .wear-pick-outfit {
+  display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+  justify-content: flex-start;
+  width: auto; height: auto; padding: 8px; border-radius: 14px; background: var(--surface);
+  border: 1px solid var(--line); text-align: left; font-size: 13px; min-width: 0; min-height: 44px;
+  white-space: normal; color: var(--ink);
+}
+.wear-pick-item strong, .wear-pick-outfit strong {
+  display: block; font-size: 13px; line-height: 1.35;
+  overflow-wrap: anywhere; word-break: break-word; white-space: normal;
+}
+.wear-pick-item small, .wear-pick-outfit small {
+  display: block; color: var(--muted); font-size: 11px; line-height: 1.4;
+  overflow-wrap: anywhere; white-space: normal;
+}
+.wear-pick-outfit-thumb-wrap {
+  position: relative; width: 100%; height: 180px; flex: 0 0 auto;
+  border-radius: 12px; overflow: hidden; background: var(--soft);
+}
+.wear-pick-outfit-thumb {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  aspect-ratio: auto; border-radius: 0;
+}
+.wear-pick-badge {
+  position: absolute; left: 6px; bottom: 6px; z-index: 2; padding: 2px 7px; border-radius: 8px;
+  background: rgba(25, 40, 31, .72); color: #fff; font-size: 10px; line-height: 1.35;
+  pointer-events: none; white-space: nowrap;
+}
+.wear-pick-outfit-thumb .outfit-board { inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.wear-picker-dialog > #wearPickerError { margin: 4px 2px 0; }
+.wear-picker-dialog > .actions { padding-top: 8px; }
+.wear-edit-dialog > .fields {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding: 1px 2px 4px; gap: 12px;
+}
+.wear-edit-dialog > .actions { flex-wrap: wrap; padding-top: 8px; }
+@media (max-width: 880px) {
+  .cutout-dialog[open], .wear-dialog[open], .wear-picker-dialog[open],
+  .wear-edit-dialog[open], .outfit-group-dialog[open] {
+    width: 100vw; max-width: 100vw; margin: auto auto 0;
+    max-height: calc(100vh - 10px); max-height: calc(100dvh - 10px);
+    border-radius: 22px 22px 0 0;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .cutout-dialog .dialog-head, .outfit-group-dialog .dialog-head, .wear-dialog .dialog-head,
+  .wear-picker-dialog .dialog-head, .wear-edit-dialog .dialog-head { margin-bottom: 8px; }
+  .cutout-dialog .dialog-head .icon-btn, .outfit-group-dialog .dialog-head .icon-btn,
+  .wear-dialog .dialog-head .icon-btn, .wear-picker-dialog .dialog-head .icon-btn,
+  .wear-edit-dialog .dialog-head .icon-btn { width: 40px; height: 40px; font-size: 22px; }
+  .cutout-tools .pale-btn { min-height: 44px; font-size: 14px; }
+  .cutout-primary-tools .pale-btn { min-height: 44px; font-size: 14px; }
+  .cutout-modes button { min-height: 40px; }
+  .cutout-brush { flex-basis: 100%; }
+  .outfit-group-add-row input { min-height: 44px; }
+  .outfit-group-add-row button { min-height: 44px; font-size: 14px; }
+  .outfit-group-name-input { min-height: 44px; }
+  .outfit-group-row button { min-height: 44px; padding: 0 10px; }
+  .wear-tabs { margin-bottom: 8px; }
+  .wear-pick-list, .wear-pick-list.wear-outfit-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wear-pick-list .wear-pick-item { flex: 0 0 calc((100% - 8px) / 2); width: calc((100% - 8px) / 2); }
+  .wear-pick-list.wear-outfit-list .wear-pick-outfit { flex: 0 0 calc((100% - 8px) / 2); width: calc((100% - 8px) / 2); }
+  .wear-pick-item, .wear-pick-outfit { min-height: 48px; }
+  .wear-pick-outfit-thumb-wrap { height: min(calc(66.667vw - 48px), 240px); }
+  .cutout-dialog .actions button, .outfit-group-dialog .actions button,
+  .wear-dialog .actions button, .wear-picker-dialog .actions button, .wear-edit-dialog .actions button { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  .outfit-group-row { gap: 4px; padding: 6px; }
+  .outfit-group-row button { padding: 0 8px; font-size: 12px; }
+  .outfit-group-add-row { gap: 6px; }
+  .outfit-group-add-row button { padding: 0 11px; font-size: 13px; }
+}
+
+/* 1.6.0：默认一周日历、当天穿搭大图、搭配图片图层与抠图同步 */
+.wear-month-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-bottom: 6px; }
+.wear-month-bar strong {
+  min-width: 0; text-align: center; font-size: clamp(11.5px, 3.8vw, 15px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+}
+.wear-month-bar .icon-btn { width: 34px; height: 34px; }
+.wear-cal-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+.wear-cal-tools .pale-btn {
+  width: auto; height: auto; min-height: 34px; padding: 0 12px; border-radius: 17px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--accent);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+#wearViewToggle { background: var(--soft); border-color: transparent; }
+.wear-grid.week-view { gap: 5px; }
+.wear-grid.week-view .wear-day {
+  min-height: 54px; border-radius: 14px; background: var(--surface);
+  border: 1px solid var(--line); font-size: 15px; gap: 1px;
+}
+.wear-grid.week-view .wear-day.selected { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.wear-grid.week-view .wear-day.today:not(.selected) { border-color: var(--accent); color: var(--accent); }
+.wear-grid.week-view .wear-day.other-month:not(.selected) { opacity: .58; }
+.wear-day-sub { font-size: 10px; line-height: 1; color: var(--muted); }
+.wear-day.selected .wear-day-sub { color: var(--accent-ink); opacity: .85; }
+.wear-grid.month-view .wear-day { min-height: 42px; }
+.wear-day-list { max-height: none; overflow: visible; display: grid; gap: 10px; }
+.wear-entry { padding: 9px; border-radius: 16px; }
+.wear-entry .wear-entry-head, .wear-entry .wear-entry-note, .wear-entry .wear-entry-actions { padding-left: 3px; padding-right: 3px; }
+.wear-day-hero {
+  position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 15px; overflow: hidden;
+  background: var(--surface-2); border: 1px solid var(--line); margin-bottom: 9px;
+  display: flex; align-items: center; justify-content: center;
+}
+.wear-day-hero .outfit-thumb {
+  position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0;
+  background: var(--surface-2);
+}
+.wear-day-hero .outfit-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.wear-day-hero .outfit-thumb .outfit-board { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.wear-day-hero .outfit-thumb .outfit-piece { max-width: 100%; }
+.wear-day-hero-media { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--surface-2); }
+.wear-day-hero-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wear-day-hero-media.is-item-photo img { object-fit: contain; padding: 6px; }
+.wear-day-hero-media.is-sample { padding: 4px; }
+.wear-day-hero-media .sample { width: 100%; height: 100%; max-width: none; display: block; }
+.wear-day-hero.is-empty { border-style: dashed; background: var(--surface); }
+.wear-day-hero-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 14px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.wear-day-hero-icon .icon { width: 34px; height: 34px; color: var(--accent); opacity: .7; }
+.wear-day-hero-empty-text { max-width: 100%; overflow-wrap: anywhere; }
+.wear-day-hero-collage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 100%; height: 100%; }
+.wear-day-hero-collage-cell { overflow: hidden; background: var(--surface); min-width: 0; min-height: 0; }
+.wear-day-hero-collage .wear-day-hero-media img { object-fit: contain; padding: 4px; }
+/* 搭配图片图层 */
+.outfit-image-tools { align-items: center; margin: 0; }
+#outfitEditor .outfit-image-tools { display: flex !important; justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: 8px; }
+.picker-skip {
+  width: auto; height: 42px; min-width: 0; padding: 0 12px; border-radius: 21px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--accent);
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.outfit-image-tools #outfitAddImage { background: var(--soft); color: var(--accent); font-weight: 600; }
+.outfit-image-tip { flex: 1 1 100%; margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+.outfit-piece-missing {
+  display: inline-flex; align-items: center; justify-content: center; padding: 10px 12px;
+  border-radius: 10px; background: var(--surface); color: var(--muted); font-size: 12px;
+}
+.outfit-piece-image { cursor: grab; }
+.outfit-piece-tools #outfitCutoutBtn { background: var(--soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+.outfit-piece-tools #outfitSaveToWardrobe { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+.outfit-piece-tools #outfitCutoutReset { background: var(--surface); color: var(--muted); }
+.outfit-piece-tools .outfit-local-image-note { flex: 1 1 100%; padding: 2px 4px; font-size: 12px; color: var(--muted); line-height: 1.55; }
+.outfit-image-chip { cursor: default; }
+.outfit-dialog-note { margin: 0; }
+.cutout-sync {
+  display: flex; align-items: flex-start; gap: 8px; flex: 0 0 auto;
+  padding: 8px 2px 2px; font-size: 13px; line-height: 1.5; color: var(--ink); cursor: pointer;
+}
+.cutout-sync[hidden] { display: none !important; }
+.cutout-sync input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
+/* 存入衣橱弹层 */
+.outfit-wardrobe-dialog { width: min(94vw, 500px); max-height: min(88vh, 88dvh); }
+.outfit-wardrobe-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.outfit-wardrobe-dialog > .dialog-head, .outfit-wardrobe-dialog > .error, .outfit-wardrobe-dialog > .actions { flex: 0 0 auto; }
+.outfit-wardrobe-dialog > .fields {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding: 1px 2px 4px; gap: 12px;
+}
+.outfit-wardrobe-dialog > .actions { padding-top: 8px; }
+.outfit-wardrobe-fields .note { margin: 0; line-height: 1.55; }
+.outfit-wardrobe-dialog .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 880px) {
+  .outfit-wardrobe-dialog[open] {
+    width: 100vw; max-width: 100vw; margin: auto auto 0;
+    max-height: calc(100vh - 10px); max-height: calc(100dvh - 10px);
+    border-radius: 22px 22px 0 0;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .outfit-wardrobe-dialog .dialog-head .icon-btn { width: 40px; height: 40px; font-size: 22px; }
+  .outfit-wardrobe-dialog .actions button { min-height: 44px; }
+  .wear-cal-tools .pale-btn { min-height: 40px; }
+  .wear-grid.week-view .wear-day { min-height: 58px; }
+  .wear-day-hero { aspect-ratio: 4 / 3; }
+  .outfit-image-tools button { min-height: 44px; }
+  .outfit-piece-tools #outfitCutoutBtn, .outfit-piece-tools #outfitSaveToWardrobe, .outfit-piece-tools #outfitCutoutReset { min-height: 40px; }
+  .cutout-sync { font-size: 13px; }
+}
+@media (max-height: 560px) {
+  .cutout-tip { display: none; }
+  .cutout-dialog .dialog-head { margin-bottom: 4px; }
+  .cutout-dialog > .actions { padding-top: 4px; }
+  .cutout-scroll { padding-bottom: 2px; }
+  .cutout-stage { min-height: 110px; padding: 6px; }
+  .cutout-toolbar { gap: 6px; margin: 6px 0 2px; }
+  .cutout-primary-tools { gap: 6px; }
+  .cutout-primary-tools .pale-btn { min-height: 40px; height: auto; padding: 0 10px; font-size: 13px; }
+  .cutout-options-row { gap: 6px; flex-wrap: wrap; }
+  .cutout-modes { padding: 2px; }
+  .cutout-modes button { min-height: 34px; padding: 0 12px; font-size: 13px; }
+  .cutout-brush { flex: 1 1 110px; flex-basis: auto; min-width: 0; gap: 6px; font-size: 12px; }
+  .cutout-brush input { height: 26px; }
+  .cutout-brush output { min-width: 22px; }
+  .cutout-hint { margin: 4px 0 0; min-height: 16px; font-size: 12px; }
+  .cutout-sync { padding: 4px 2px 0; font-size: 12px; line-height: 1.4; }
+  .outfit-piece-tools { padding: 8px; gap: 5px; }
+  .outfit-piece-tools button { min-height: 36px; }
+}
+/* a22：日历首屏紧凑化，首屏直接看到完整当天穿搭大图 */
+.wear-dialog > .wear-topbar { flex: 0 0 auto; }
+.wear-topbar { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+.wear-topbar h2 {
+  flex: 1 1 auto; min-width: 0; margin: 0; font-size: 17px; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wear-topbar .wear-tabs {
+  flex: none; align-self: center; margin: 0; padding: 2px; gap: 2px; border-radius: 16px;
+}
+.wear-topbar .wear-tab { min-height: 30px; padding: 0 11px; border-radius: 14px; font-size: 13px; }
+.wear-topbar .icon-btn {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--soft);
+  color: var(--ink); font-size: 20px; line-height: 1;
+}
+.wear-month-bar { margin-bottom: 4px; gap: 4px; }
+.wear-month-bar .icon-btn { width: 28px; height: 28px; font-size: 17px; }
+.wear-month-bar strong { font-size: clamp(11px, 3.5vw, 13.5px); }
+.wear-cal-tools { margin: 0 0 5px; gap: 6px; }
+.wear-cal-tools .pale-btn {
+  min-height: 28px; height: 28px; padding: 0 10px; border-radius: 14px; font-size: 12px;
+}
+.wear-weekdays { margin-bottom: 2px; font-size: 10.5px; }
+.wear-grid.week-view { gap: 4px; }
+.wear-grid.week-view .wear-day { min-height: 42px; border-radius: 12px; font-size: 14px; gap: 0; }
+.wear-day-dot { font-size: 8px; line-height: 1.3; padding: 0 3px; min-width: 12px; }
+.wear-day-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) 128px auto; align-items: center;
+  gap: 6px; margin: 6px 0; flex-wrap: nowrap;
+}
+.wear-day-head strong {
+  min-width: 0; font-size: 13.5px; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wear-day-head input[type="date"] {
+  width: 128px; max-width: none; min-height: 30px; height: 30px; padding: 0 4px 0 7px;
+  border-radius: 9px; font-size: 12px;
+}
+.wear-day-head .note { margin-left: 0; justify-self: end; font-size: 11.5px; white-space: nowrap; }
+.wear-day-hero {
+  height: clamp(140px, 32vh, 230px); aspect-ratio: auto; margin-bottom: 6px; border-radius: 14px;
+}
+.wear-day-hero .outfit-thumb {
+  display: flex; align-items: center; justify-content: center; padding: 4px; background: var(--surface-2);
+}
+.wear-day-hero .outfit-thumb img { width: 100%; height: 100%; object-fit: contain; padding: 2px; }
+.wear-day-hero .outfit-thumb .outfit-board {
+  position: relative; inset: auto; flex: 0 0 auto; width: auto; height: 100%; max-width: 100%;
+  aspect-ratio: 3 / 4; border-radius: 12px; margin: 0 auto;
+}
+.wear-day-hero-media img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.wear-day-hero-media.is-item-photo img { padding: 6px; }
+.wear-day-hero-media.is-sample { padding: 4px; }
+.wear-day-hero-media.is-sample .sample {
+  width: auto; height: 100%; max-width: 100%; max-height: 100%; aspect-ratio: 3 / 4;
+  flex: none; display: block; margin: 0 auto;
+}
+@media (max-width: 360px) {
+  .wear-topbar { gap: 4px; }
+  .wear-topbar h2 { font-size: 16px; }
+  .wear-topbar .wear-tab { padding: 0 9px; font-size: 12.5px; }
+  .wear-day-head { grid-template-columns: minmax(0, 1fr) 128px auto; gap: 4px; }
+  .wear-day-head input[type="date"] { width: 128px; padding-left: 5px; font-size: 11.5px; }
+}
