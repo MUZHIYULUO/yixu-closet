@@ -2169,7 +2169,8 @@ main.settings-page header { margin-bottom: 2px; }
 }
 
 /* a41：固定实时画布 + 独立可滚动工具区 + 可拖分隔条 + 可选全屏编辑 */
-dialog.editor-shell {
+dialog.editor-shell:not([open]) { display: none; }
+dialog.editor-shell[open] {
   width: min(980px, calc(100vw - 24px));
   height: min(90dvh, 820px);
   max-width: calc(100vw - 24px);
