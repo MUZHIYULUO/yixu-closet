@@ -42,7 +42,8 @@
         || typeof photo !== 'string' || !(samples.has(photo) || JPEG_PHOTO.test(photo))) {
       throw invalid();
     }
-    return {id, name, category, type, color, photo, favorite, createdAt};
+    const extras = store.normalizeItemDetails(row);
+    return {id, name, category, type, color, photo, favorite, createdAt, ...extras};
   }
 
   // 旧库中尚未改写的衣物可能仍带 season 字段，导出时只移除这个字段本身，

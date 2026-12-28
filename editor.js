@@ -3,8 +3,15 @@
   const store = window.wardrobeStore;
   const edit = $('#edit'), panel = $('#panel'), preview = $('#preview');
   const category = $('#category'), type = $('#type'), fileInput = $('#photo');
+  const sizeInput = $('#size'), sizeClear = $('#sizeClear'), sizeQuick = $('#sizeQuick'), sizeHint = $('#sizeHint');
+  const noteInput = $('#note'), noteCount = $('#noteCount');
+  const measureDetails = $('#measureDetails'), measureSummary = $('#measureSummary');
+  const measureFields = $('#measureFields'), moreMeasures = $('#moreMeasures'), moreMeasureFields = $('#moreMeasureFields');
+  const fitOptions = $('#fitOptions');
+  const detailSchema = store.itemDetailSchema;
   const submit = $('#form button[type=submit]');
   let draft;
+  let moreMeasuresOpen = false;
 
   function error(dialog, message = '') {
     dialog.querySelector('.error').textContent = message;
@@ -90,6 +97,177 @@
     }
   }
 
+  /* ------------------------------ 尺码 / 详细尺寸 / 备注 ------------------------------ */
+
+  function currentSizeGroup() {
+    const top = topByName(category.value);
+    return store.detectItemSizeGroup(category.value, type.value, top ? top.id : '');
+  }
+
+  function measureMeta(key) {
+    return detailSchema.measurementFields.find(field => field.key === key) || { key, label: key };
+  }
+
+  function measureValue(key) {
+    if (!draft || !draft.measurements) return '';
+    const value = draft.measurements[key];
+    return value === undefined || value === null ? '' : String(value);
+  }
+
+  function ensureDraftExtras() {
+    if (!draft) return;
+    if (typeof draft.size !== 'string') draft.size = '';
+    if (typeof draft.note !== 'string') draft.note = '';
+    if (draft.measurements && typeof draft.measurements === 'object' && !Array.isArray(draft.measurements)) {
+      draft.measurements = { ...draft.measurements };
+    } else {
+      draft.measurements = {};
+    }
+    if (typeof draft.fit !== 'string') draft.fit = '';
+  }
+
+  function updateNoteCount() {
+    if (!noteInput || !noteCount) return;
+    const length = noteInput.value.length;
+    noteCount.textContent = String(length);
+    if (noteCount.parentElement) noteCount.parentElement.classList.toggle('near-limit', length >= 450);
+  }
+
+  function syncSizeChips() {
+    if (!sizeInput || !sizeQuick) return;
+    const value = sizeInput.value.trim();
+    for (const chip of sizeQuick.children) {
+      const active = chip.dataset.size === value;
+      chip.classList.toggle('active', active);
+      chip.setAttribute('aria-pressed', String(active));
+    }
+    if (sizeClear) sizeClear.disabled = !sizeInput.value;
+  }
+
+  function renderSizeQuick() {
+    if (!draft || !sizeQuick) return;
+    const group = currentSizeGroup();
+    const config = detailSchema.sizeGroups[group] || detailSchema.sizeGroups.generic;
+    sizeHint.textContent = '常用尺码 · ' + config.label + '（可点选，也可自定义）';
+    sizeQuick.replaceChildren();
+    for (const value of config.sizes) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'size-chip';
+      chip.dataset.size = value;
+      chip.textContent = value;
+      chip.onclick = () => {
+        sizeInput.value = value;
+        draft.size = value;
+        syncSizeChips();
+      };
+      sizeQuick.append(chip);
+    }
+    syncSizeChips();
+  }
+
+  function updateMeasureSummary() {
+    if (!draft || !measureSummary) return;
+    const count = Object.keys(draft.measurements || {})
+      .filter(key => String(draft.measurements[key] || '').trim()).length + (draft.fit ? 1 : 0);
+    measureSummary.textContent = count ? '已填写 ' + count + ' 项' : '选填 · 点击展开';
+    if (measureDetails) measureDetails.classList.toggle('has-values', count > 0);
+  }
+
+  function makeMeasureField(key) {
+    const meta = measureMeta(key);
+    const label = document.createElement('label');
+    label.className = 'measure-field';
+    label.dataset.measureField = key;
+    const caption = document.createElement('span');
+    caption.className = 'measure-label';
+    caption.textContent = meta.label;
+    const wrap = document.createElement('span');
+    wrap.className = 'measure-input-wrap';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'decimal';
+    input.maxLength = 6;
+    input.placeholder = '—';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('aria-label', meta.label + '（cm）');
+    input.dataset.measure = key;
+    input.value = measureValue(key);
+    input.addEventListener('input', () => {
+      if (!draft) return;
+      if (!draft.measurements) draft.measurements = {};
+      if (input.value.trim()) draft.measurements[key] = input.value;
+      else delete draft.measurements[key];
+      updateMeasureSummary();
+    });
+    const unit = document.createElement('span');
+    unit.className = 'measure-unit';
+    unit.textContent = 'cm';
+    wrap.append(input, unit);
+    label.append(caption, wrap);
+    return label;
+  }
+
+  function renderMeasureFields() {
+    if (!draft) return;
+    const config = detailSchema.sizeGroups[currentSizeGroup()] || detailSchema.sizeGroups.generic;
+    const primary = [...config.fields];
+    const allKeys = detailSchema.measurementFields.map(field => field.key);
+    const extras = allKeys.filter(key => !primary.includes(key) && measureValue(key).trim());
+    const visible = [...new Set([...primary, ...extras])];
+    const leftovers = allKeys.filter(key => !visible.includes(key));
+    measureFields.replaceChildren();
+    if (extras.length) {
+      const note = document.createElement('p');
+      note.className = 'measure-subhead';
+      note.textContent = '已填写的其他尺寸';
+      measureFields.append(note);
+    }
+    for (const key of visible) measureFields.append(makeMeasureField(key));
+    if (leftovers.length) {
+      moreMeasures.hidden = false;
+      moreMeasures.open = moreMeasuresOpen;
+      moreMeasureFields.replaceChildren(...leftovers.map(makeMeasureField));
+    } else {
+      moreMeasures.hidden = true;
+      moreMeasures.open = false;
+      moreMeasuresOpen = false;
+      moreMeasureFields.replaceChildren();
+    }
+    updateMeasureSummary();
+  }
+
+  function renderFitOptions() {
+    if (!fitOptions) return;
+    fitOptions.replaceChildren();
+    for (const option of detailSchema.fitOptions) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'fit-chip';
+      chip.dataset.fit = option.key;
+      chip.textContent = option.label;
+      const active = Boolean(draft && draft.fit === option.key);
+      chip.classList.toggle('active', active);
+      chip.setAttribute('aria-pressed', String(active));
+      chip.onclick = () => {
+        if (!draft) return;
+        draft.fit = draft.fit === option.key ? '' : option.key;
+        renderFitOptions();
+        updateMeasureSummary();
+      };
+      fitOptions.append(chip);
+    }
+  }
+
+  function renderDetailUi() {
+    if (!draft) return;
+    renderSizeQuick();
+    renderMeasureFields();
+    renderFitOptions();
+    updateMeasureSummary();
+  }
+
   function showPhoto() {
     if (draft.photo) preview.replaceChildren(picture(draft.photo));
     else preview.innerHTML = icon('upload') + '<span>选择照片</span>';
@@ -135,7 +313,43 @@
     preview.classList.remove('drag');
     choose(event.dataTransfer.files);
   };
-  category.onchange = () => options(type, childNames(category.value), '');
+  category.onchange = () => {
+    options(type, childNames(category.value), '');
+    if (draft) {
+      draft.category = category.value;
+      draft.type = type.value;
+      renderDetailUi();
+    }
+  };
+  type.onchange = () => {
+    if (draft) {
+      draft.type = type.value;
+      renderDetailUi();
+    }
+  };
+  sizeInput.addEventListener('input', () => {
+    if (!draft) return;
+    draft.size = sizeInput.value;
+    syncSizeChips();
+  });
+  sizeClear.onclick = () => {
+    sizeInput.value = '';
+    if (draft) draft.size = '';
+    syncSizeChips();
+    sizeInput.focus();
+  };
+  noteInput.addEventListener('input', () => {
+    if (noteInput.value.length > detailSchema.maxNote) {
+      noteInput.value = noteInput.value.slice(0, detailSchema.maxNote);
+    }
+    if (draft) draft.note = noteInput.value;
+    updateNoteCount();
+  });
+  if (moreMeasures) {
+    moreMeasures.addEventListener('toggle', () => {
+      moreMeasuresOpen = moreMeasures.open;
+    });
+  }
 
   window.openEditor = item => {
     if (!categoryTree.length) {
@@ -156,18 +370,33 @@
       const found = state.typeId ? subById(state.typeId) : null;
       if (found && found.top.name === defaultCategory) defaultType = found.sub.name;
     }
-    draft = item ? { ...item } : {
-      id: crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join(''),
-      createdAt: Date.now(), favorite: state.page === PAGE_FAVORITES,
-      name: '', photo: '',
-      category: defaultCategory, type: defaultType, color: state.color
-    };
+    if (item) {
+      draft = { ...item };
+      if (item.measurements && typeof item.measurements === 'object' && !Array.isArray(item.measurements)) {
+        draft.measurements = { ...item.measurements };
+      }
+    } else {
+      draft = {
+        id: crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join(''),
+        createdAt: Date.now(), favorite: state.page === PAGE_FAVORITES,
+        name: '', photo: '',
+        category: defaultCategory, type: defaultType, color: state.color,
+        size: '', note: '', measurements: {}, fit: ''
+      };
+    }
     if ('season' in draft) delete draft.season;
     if (!draft.category || (!item && !topByName(draft.category))) draft.category = categoryTree[0].name;
     const choices = childNames(draft.category);
     if (!draft.type || (!item && !choices.includes(draft.type))) draft.type = choices[0] || '';
+    ensureDraftExtras();
     $('#editTitle').textContent = item ? '编辑衣物' : '添加衣物';
     $('#name').value = draft.name || '';
+    sizeInput.value = draft.size || '';
+    noteInput.value = draft.note || '';
+    updateNoteCount();
+    measureDetails.open = false;
+    moreMeasures.open = false;
+    moreMeasuresOpen = false;
     $('#delete').hidden = !item;
     submit.disabled = false;
     preview.classList.remove('drag');
@@ -175,6 +404,9 @@
     options(category, topNames(), draft.category);
     options(type, childNames(draft.category), draft.type);
     palette($('#color'), draft.color, value => draft.color = value);
+    renderDetailUi();
+    const editBody = edit.querySelector('.edit-body');
+    if (editBody) editBody.scrollTop = 0;
     error(edit);
     edit.showModal();
   };
@@ -191,8 +423,14 @@
     if (!top || !top.children.some(child => child.name === kind)) {
       return error(edit, '请选择有效的分类和小类');
     }
-    const item = { ...draft, name: $('#name').value.trim() || kind,
-      category: cat, type: kind };
+    const item = {
+      ...draft, name: $('#name').value.trim() || kind,
+      category: cat, type: kind,
+      size: sizeInput.value,
+      note: noteInput.value,
+      measurements: { ...(draft.measurements || {}) },
+      fit: draft.fit || ''
+    };
     commit(edit, () => store.save(item), '衣物已保存', item);
   };
 
@@ -223,12 +461,18 @@
       <label>大类<select id="filterCategory"></select></label>
       <label>小类<select id="filterType"></select></label>
       <fieldset><legend>颜色</legend><div class="palette" id="filterColor"></div></fieldset>
+      <label class="filter-size-label">尺码
+        <input id="filterSize" list="filterSizeList" maxlength="24" placeholder="全部尺码（可输入自定义值）" autocomplete="off" spellcheck="false">
+        <datalist id="filterSizeList"></datalist>
+      </label>
+      <div id="filterSizeQuick" class="size-quick filter-size-quick" aria-label="衣橱已有尺码"></div>
       <button id="resetFilter">重置筛选</button>
     </div>`, '应用筛选', () => {
-      applyFilter(group.value, kind.value, color);
+      applyFilter(group.value, kind.value, color, sizeField.value);
       panel.close();
     });
     const group = $('#filterCategory'), kind = $('#filterType');
+    const sizeField = $('#filterSize'), sizeList = $('#filterSizeList'), sizeQuick = $('#filterSizeQuick');
     group.replaceChildren();
     group.add(new Option('全部衣物', PAGE_ALL));
     group.add(new Option('我的收藏', PAGE_FAVORITES));
@@ -257,11 +501,46 @@
     updateTypes(state.typeId);
     const renderColors = () => palette($('#filterColor'), color, value => color = value);
     renderColors();
+    const sizes = [...new Set(state.items
+      .map(item => typeof item.size === 'string' ? item.size.trim() : '')
+      .filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, 'zh'));
+    for (const size of sizes) {
+      const option = document.createElement('option');
+      option.value = size;
+      sizeList.append(option);
+    }
+    sizeQuick.replaceChildren(...sizes.map(size => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'size-chip';
+      chip.dataset.size = size;
+      chip.textContent = size;
+      chip.onclick = () => {
+        sizeField.value = size;
+        syncFilterSize();
+      };
+      return chip;
+    }));
+    if (!sizes.length) sizeQuick.hidden = true;
+    sizeField.value = state.size || '';
+    function syncFilterSize() {
+      const current = sizeField.value.trim();
+      for (const chip of sizeQuick.children) {
+        const active = chip.dataset.size === current;
+        chip.classList.toggle('active', active);
+        chip.setAttribute('aria-pressed', String(active));
+      }
+    }
+    sizeField.oninput = syncFilterSize;
+    syncFilterSize();
     $('#resetFilter').onclick = () => {
       group.value = PAGE_ALL;
       updateTypes('');
       color = '';
       renderColors();
+      sizeField.value = '';
+      syncFilterSize();
     };
   };
 

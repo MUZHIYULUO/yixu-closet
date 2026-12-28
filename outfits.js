@@ -258,6 +258,83 @@
 
   /* ---------------------------------- 衣物详情 -------------------------------- */
 
+  function appendItemDetails(body, item) {
+    const schema = window.wardrobeStore.itemDetailSchema;
+    if (!schema) return;
+    const size = typeof item.size === 'string' ? item.size.trim() : '';
+    const measurements = item.measurements && typeof item.measurements === 'object' && !Array.isArray(item.measurements)
+      ? item.measurements : {};
+    const filled = schema.measurementFields.filter(field => {
+      const value = measurements[field.key];
+      return (typeof value === 'string' || typeof value === 'number') && String(value).trim();
+    });
+    const fit = schema.fitOptions.find(option => option.key === item.fit) || null;
+    const note = typeof item.note === 'string' ? item.note : '';
+    if (!size && !filled.length && !fit && !note.trim()) return;
+    const extra = document.createElement('section');
+    extra.className = 'detail-extra';
+    if (size) {
+      const row = document.createElement('p');
+      row.className = 'detail-size';
+      const label = document.createElement('span');
+      label.className = 'detail-extra-label';
+      label.textContent = '尺码';
+      const value = document.createElement('span');
+      value.className = 'detail-size-value';
+      value.textContent = size;
+      row.append(label, value);
+      extra.append(row);
+    }
+    if (filled.length || fit) {
+      const section = document.createElement('div');
+      section.className = 'detail-measures';
+      const heading = document.createElement('h4');
+      heading.textContent = '详细尺寸';
+      section.append(heading);
+      if (filled.length) {
+        const grid = document.createElement('dl');
+        grid.className = 'detail-measure-grid';
+        for (const field of filled) {
+          const pair = document.createElement('div');
+          pair.className = 'detail-measure-item';
+          const dt = document.createElement('dt');
+          dt.textContent = field.label;
+          const dd = document.createElement('dd');
+          dd.textContent = String(measurements[field.key]).trim() + ' cm';
+          pair.append(dt, dd);
+          grid.append(pair);
+        }
+        section.append(grid);
+      }
+      if (fit) {
+        const row = document.createElement('p');
+        row.className = 'detail-fit';
+        const label = document.createElement('span');
+        label.className = 'detail-extra-label';
+        label.textContent = '穿着感受';
+        const value = document.createElement('span');
+        value.className = 'detail-fit-value';
+        value.textContent = fit.label;
+        row.append(label, value);
+        section.append(row);
+      }
+      extra.append(section);
+    }
+    if (note.trim()) {
+      const section = document.createElement('div');
+      section.className = 'detail-note';
+      const heading = document.createElement('h4');
+      heading.textContent = '备注';
+      section.append(heading);
+      const text = document.createElement('p');
+      text.className = 'detail-note-text';
+      text.textContent = note;
+      section.append(text);
+      extra.append(section);
+    }
+    body.append(extra);
+  }
+
   function renderItemDetail() {
     const item = detailItemId ? itemById(detailItemId) : null;
     const body = $('#itemDetailBody');
@@ -315,6 +392,7 @@
     info.append(name, facts);
     main.append(pic, info);
     body.append(main);
+    appendItemDetails(body, item);
 
     const section = document.createElement('section');
     section.className = 'detail-outfits';

@@ -21,9 +21,14 @@
  *   normalizeOutfit(outfit)   -> Outfit               校验并规范化搭配（同步）
  *   photo(file)               -> Promise<string>      把照片压缩成 data URL
  *
- * Item = { id, name, category, type, color, photo, favorite, createdAt }
+ * Item = { id, name, category, type, color, photo, favorite, createdAt,
+ *          size?, measurements?, fit?, note? }
  *   衣物仍以「大类名称 + 小类名称」关联分类；改名由 saveCategories 在同一事务内同步衣物。
  *   旧版本数据库或备份里的 season 字段在读取、导入时兼容忽略，新保存与导出不再写入。
+ *   1.4.0 新增可选字段（为空时省略，不改变旧衣物形状）：
+ *   size（尺码文本，最长 24 字）、note（多行备注纯文本，最长 500 字）、
+ *   measurements（详细尺寸对象，单位 cm，键仅限 ITEM_MEASUREMENT_FIELDS）、
+ *   fit（穿着感受：small/regular/loose/large）。
  *
  * Category = {
  *   id: string, name: string,
@@ -77,6 +82,110 @@
   ];
   const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
   const ICON_DATA_PATTERN = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+  /* ---------------------------- 尺码 / 尺寸 / 备注 ---------------------------- */
+  const MAX_ITEM_SIZE = 24;
+  const MAX_ITEM_NOTE = 500;
+  const ITEM_MEASUREMENT_FIELDS = [
+    { key: 'topLength', label: '衣长' },
+    { key: 'shoulder', label: '肩宽' },
+    { key: 'bust', label: '胸围' },
+    { key: 'sleeve', label: '袖长' },
+    { key: 'waist', label: '腰围' },
+    { key: 'hip', label: '臀围' },
+    { key: 'pantsLength', label: '裤长' },
+    { key: 'skirtLength', label: '裙长' },
+    { key: 'shoeLength', label: '鞋长' },
+  ];
+  const ITEM_FIT_OPTIONS = [
+    { key: 'small', label: '偏小' },
+    { key: 'regular', label: '合身' },
+    { key: 'loose', label: '宽松' },
+    { key: 'large', label: '偏大' },
+  ];
+  const ITEM_SIZE_GROUPS = {
+    top: { label: '上衣', fields: ['topLength', 'shoulder', 'bust', 'sleeve'], sizes: ['S', 'M', 'L', 'XL', '均码'] },
+    pants: { label: '裤装', fields: ['waist', 'hip', 'pantsLength'], sizes: ['26', '27', '28', '29', '30', '31', '32', '33', '34', '均码'] },
+    skirt: { label: '裙装', fields: ['skirtLength', 'waist', 'hip'], sizes: ['S', 'M', 'L', 'XL', '均码'] },
+    dress: { label: '连衣裙', fields: ['skirtLength', 'bust', 'waist', 'hip'], sizes: ['S', 'M', 'L', 'XL', '均码'] },
+    shoes: { label: '鞋履', fields: ['shoeLength'], sizes: ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '均码'] },
+    generic: { label: '通用', fields: ITEM_MEASUREMENT_FIELDS.map(field => field.key), sizes: ['S', 'M', 'L', 'XL', '均码'] },
+  };
+  const ITEM_MEASUREMENT_PATTERN = /^\d{1,3}(?:\.\d{1,2})?$/;
+
+  // 按当前大类/小类名称推断尺码与尺寸组；改名或自定义分类时名称优先，
+  // 名称无法判断时再回退到内置分类 ID，保证改名后常用尺码仍可用，未知分类走通用选项。
+  function detectItemSizeGroup(category, type, categoryId) {
+    const text = [category, type].filter(part => typeof part === 'string' && part).join(' ');
+    if (/鞋|靴/.test(text)) return 'shoes';
+    if (/连衣|吊带裙|长裙|短裙|衬衫裙|晚礼裙|礼服|婚纱/.test(text)) return 'dress';
+    if (/裙/.test(text)) return 'skirt';
+    if (/裤|牛仔/.test(text)) return 'pants';
+    if (/上装|上衣|外套|内搭|卫衣|毛衣|衬衫|T恤|t恤|针织|开衫|夹克|风衣|大衣|羽绒|西装|背心|吊带|打底|内衣|衫|衣/.test(text)) return 'top';
+    const builtin = {
+      'cat-1': 'top', 'cat-2': 'pants', 'cat-3': 'top', 'cat-4': 'top',
+      'cat-5': 'dress', 'cat-skirt': 'skirt', 'cat-6': 'shoes',
+      'cat-7': 'generic', 'cat-8': 'generic',
+    };
+    return builtin[categoryId] || 'generic';
+  }
+
+  // 校验并规范化新增的可选衣物字段。空值不写入结果，旧衣物因此保持原有形状。
+  function normalizeItemDetails(value) {
+    if (!isPlainObject(value)) return {};
+    const result = {};
+    if (value.size !== undefined && value.size !== null) {
+      if (typeof value.size !== 'string') throw userError('尺码必须是文本。');
+      const size = value.size.trim();
+      if (size) {
+        if (size.length > MAX_ITEM_SIZE) throw userError('尺码不能超过 ' + MAX_ITEM_SIZE + ' 个字。');
+        if (/[\u0000-\u001f\u007f]/.test(size)) throw userError('尺码包含不可用字符。');
+        result.size = size;
+      }
+    }
+    if (value.note !== undefined && value.note !== null) {
+      if (typeof value.note !== 'string') throw userError('备注必须是文本。');
+      const note = value.note.replace(/\r\n?/g, '\n');
+      if (note.length > MAX_ITEM_NOTE) throw userError('备注不能超过 ' + MAX_ITEM_NOTE + ' 个字。');
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(note)) throw userError('备注包含不可用字符。');
+      if (note.trim()) result.note = note;
+    }
+    if (value.measurements !== undefined && value.measurements !== null) {
+      if (!isPlainObject(value.measurements)) throw userError('详细尺寸格式不正确。');
+      const clean = {};
+      for (const field of ITEM_MEASUREMENT_FIELDS) {
+        if (!Object.prototype.hasOwnProperty.call(value.measurements, field.key)) continue;
+        const raw = value.measurements[field.key];
+        if (raw === undefined || raw === null) continue;
+        if (typeof raw !== 'string' && typeof raw !== 'number') throw userError('详细尺寸格式不正确。');
+        const text = String(raw).trim();
+        if (!text) continue;
+        if (!ITEM_MEASUREMENT_PATTERN.test(text)) {
+          throw userError('详细尺寸「' + field.label + '」请填写数字（单位 cm，最多两位小数）。');
+        }
+        clean[field.key] = text;
+      }
+      if (Object.keys(clean).length) result.measurements = clean;
+    }
+    if (value.fit !== undefined && value.fit !== null && value.fit !== '') {
+      if (typeof value.fit !== 'string' || !ITEM_FIT_OPTIONS.some(option => option.key === value.fit)) {
+        throw userError('穿着感受无效，请重新选择。');
+      }
+      result.fit = value.fit;
+    }
+    return result;
+  }
+
+  function withNormalizedItemDetails(value) {
+    if (!isPlainObject(value)) return value;
+    const clean = { ...value };
+    delete clean.size;
+    delete clean.note;
+    delete clean.measurements;
+    delete clean.fit;
+    Object.assign(clean, normalizeItemDetails(value));
+    return clean;
+  }
 
   // 1.0.0 内置分类与种类：保留用于旧备份（yixu-1）分类名与图标映射。
   const LEGACY_TYPES = {
@@ -731,7 +840,7 @@
     if (typeof item.id !== 'string' || !item.id.trim()) {
       throw userError('保存失败：衣物缺少有效的编号。');
     }
-    const clean = withoutSeason(item);
+    const clean = withNormalizedItemDetails(withoutSeason(item));
     await transact([STORE_ITEMS], 'readwrite', (tx, done) => {
       tx.objectStore(STORE_ITEMS).put(clean);
       done(undefined);
@@ -1029,7 +1138,7 @@
       }
       if (seen.has(item.id)) continue;
       seen.add(item.id);
-      rows.push(withoutSeason(item));
+      rows.push(withNormalizedItemDetails(withoutSeason(item)));
     }
     return rows;
   }
@@ -1231,5 +1340,14 @@
     removeOutfit,
     normalizeOutfit,
     photo,
+    itemDetailSchema: {
+      maxSize: MAX_ITEM_SIZE,
+      maxNote: MAX_ITEM_NOTE,
+      measurementFields: ITEM_MEASUREMENT_FIELDS,
+      fitOptions: ITEM_FIT_OPTIONS,
+      sizeGroups: ITEM_SIZE_GROUPS,
+    },
+    detectItemSizeGroup,
+    normalizeItemDetails,
   };
 })();

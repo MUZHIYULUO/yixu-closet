@@ -121,7 +121,7 @@ function picture(photo) {
 }
 
 let categoryTree = [];
-const state = {items:[], outfits:[], page:PAGE_ALL, typeId:'', color:'', query:''};
+const state = {items:[], outfits:[], page:PAGE_ALL, typeId:'', color:'', size:'', query:''};
 let toastTimer;
 function toast(message) {
   clearTimeout(toastTimer);
@@ -163,6 +163,7 @@ function reconcileState() {
   if (state.page === PAGE_OUTFITS) {
     state.typeId = '';
     state.color = '';
+    state.size = '';
   } else if (state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES) {
     const top = topById(state.page);
     if (top) {
@@ -182,18 +183,19 @@ function reconcileState() {
 function reset(page) {
   Object.assign(state,{
     page: page || PAGE_ALL,
-    typeId:'', color:'', query:''
+    typeId:'', color:'', size:'', query:''
   });
   reconcileState();
   $('#query').value='';
   $('#sort').selectedIndex=0;
   setSearchOpen(false);
 }
-function applyFilter(pageKey, typeId, color) {
+function applyFilter(pageKey, typeId, color, size) {
   Object.assign(state,{
     page: pageKey || PAGE_ALL,
     typeId: typeId || '',
-    color: color || ''
+    color: color || '',
+    size: (size || '').trim()
   });
   reconcileState();
   render();
@@ -281,8 +283,9 @@ function matches(item) {
     if (!found || item.type!==found.sub.name || item.category!==found.top.name) return false;
   }
   if (state.color && item.color!==state.color) return false;
+  if (state.size && (typeof item.size === 'string' ? item.size.trim() : '') !== state.size) return false;
   if (state.query) {
-    const haystack=[item.name,item.category,item.type,item.color].join(' ').toLowerCase();
+    const haystack=[item.name,item.category,item.type,item.color,item.note || ''].join(' ').toLowerCase();
     if (!haystack.includes(state.query.toLowerCase().trim())) return false;
   }
   return true;
@@ -370,7 +373,7 @@ function render() {
     window.renderOutfitsPage(visibleOutfits);
     return;
   }
-  $('#filter').classList.toggle('active',Boolean(state.typeId||state.color));
+  $('#filter').classList.toggle('active',Boolean(state.typeId||state.color||state.size));
   $('#applied').replaceChildren();
   if (state.typeId) {
     const found=subById(state.typeId);
@@ -383,6 +386,13 @@ function render() {
   }
   if (state.color) {
     const b=button(state.color,null,()=>{state.color='';render()});
+    b.insertAdjacentHTML('beforeend',icon('x'));
+    $('#applied').append(b);
+  }
+  if (state.size) {
+    const b=button('尺码：'+state.size,null,()=>{state.size='';render()});
+    b.dataset.filter='size';
+    b.title='尺码筛选：'+state.size;
     b.insertAdjacentHTML('beforeend',icon('x'));
     $('#applied').append(b);
   }
@@ -401,7 +411,7 @@ function render() {
   $('#items').replaceChildren(...items.map(card));
   $('#empty').hidden=!!items.length;
   if (!items.length) {
-    const filtered=state.typeId||state.color||state.query;
+    const filtered=state.typeId||state.color||state.size||state.query;
     const favorites=state.page===PAGE_FAVORITES;
     $('#empty h2').textContent=filtered?'没有符合条件的衣物':favorites?'还没有收藏衣物':'这里还没有衣物';
     const action=$('#empty button');

@@ -169,6 +169,34 @@
             <label>小类<select id="type"></select></label>
           </div>
           <fieldset><legend>颜色</legend><div class="palette" id="color"></div></fieldset>
+          <div class="size-field">
+            <label for="size">尺码 <span class="optional">选填</span></label>
+            <div class="size-input-row">
+              <input id="size" maxlength="24" placeholder="例如 M / 175/96A" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done">
+              <button type="button" id="sizeClear" class="size-clear">清除</button>
+            </div>
+            <p id="sizeHint" class="note size-hint"></p>
+            <div id="sizeQuick" class="size-quick" aria-label="常用尺码"></div>
+          </div>
+          <label class="note-field">备注 <span class="optional">选填</span>
+            <textarea id="note" rows="3" maxlength="500" placeholder="例如 购买渠道、搭配灵感、洗护提醒…" autocomplete="off" spellcheck="false"></textarea>
+            <span class="note-count"><span id="noteCount">0</span>/500</span>
+          </label>
+          <details id="measureDetails" class="measure-details">
+            <summary><span>详细尺寸</span><span id="measureSummary" class="measure-summary">选填 · 点击展开</span></summary>
+            <div class="measure-body">
+              <p class="note measure-tip">单位 cm，选填；切换分类不会清空已填数值。</p>
+              <div id="measureFields" class="measure-grid"></div>
+              <details id="moreMeasures" class="more-measures" hidden>
+                <summary>更多尺寸（其他部位）</summary>
+                <div id="moreMeasureFields" class="measure-grid"></div>
+              </details>
+              <div class="fit-field" role="group" aria-labelledby="fitLabel">
+                <span id="fitLabel" class="fit-title">穿着感受</span>
+                <div id="fitOptions" class="fit-options"></div>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
       <p class="error" role="alert"></p>

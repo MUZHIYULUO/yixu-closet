@@ -1270,3 +1270,97 @@ html[data-ios-mode="other"] #outfitName { font-size: 16px; }
   .detail-picture { height: clamp(210px, 33dvh, 290px); }
   .outfit-mini .outfit-thumb { aspect-ratio: 1.35 / 1; }
 }
+
+/* ======================= 1.4.0 尺码 / 详细尺寸 / 备注 ======================= */
+.optional { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.fields .size-field { display: grid; gap: 8px; }
+.size-input-row { display: flex; align-items: stretch; gap: 8px; }
+.fields .size-input-row input { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.size-clear {
+  flex: none; height: 42px; padding: 0 13px; border: 0; border-radius: 14px;
+  background: var(--surface-2); color: var(--muted); font-size: 13px;
+}
+.size-clear:not(:disabled):hover { background: var(--soft); color: var(--accent); }
+.size-hint { margin: 0; }
+.size-quick { display: flex; flex-wrap: wrap; gap: 7px; }
+.size-chip, .fit-chip {
+  min-height: 32px; padding: 4px 12px; border: 1px solid var(--line);
+  border-radius: 16px; background: var(--surface); color: var(--ink);
+  font-size: 13px; line-height: 1.2;
+}
+.size-chip:hover, .fit-chip:hover { border-color: var(--accent); color: var(--accent); }
+.size-chip.active, .fit-chip.active {
+  border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600;
+}
+.fields .note-field { display: block; }
+.fields textarea {
+  display: block; width: 100%; min-height: 76px; margin-top: 7px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 14px; outline: none;
+  background: var(--surface); color: var(--ink); font: inherit; line-height: 1.55;
+  resize: vertical;
+}
+.fields textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft); }
+.note-count { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; font-weight: 400; text-align: right; }
+.note-count.near-limit { color: var(--warn); }
+.measure-details {
+  overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2);
+}
+.measure-details > summary {
+  display: flex; align-items: center; gap: 8px; padding: 11px 12px;
+  color: var(--ink); font-size: 14px; font-weight: 600; cursor: pointer; list-style: none;
+}
+.measure-details > summary::-webkit-details-marker { display: none; }
+.measure-details > summary::after { content: '＋'; margin-left: 6px; color: var(--accent); font-weight: 500; }
+.measure-details[open] > summary::after { content: '－'; }
+.measure-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.measure-summary { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 400; }
+.measure-details.has-values .measure-summary { color: var(--accent); }
+.measure-body {
+  display: grid; gap: 10px; padding: 4px 12px 13px; border-top: 1px solid var(--line);
+}
+.measure-tip { margin: 8px 0 0; }
+.measure-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 10px; align-items: end; }
+.measure-subhead { grid-column: 1 / -1; margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+.fields .measure-field { display: grid; gap: 5px; min-width: 0; color: var(--ink); font-size: 12px; font-weight: 400; }
+.measure-label { color: var(--muted); font-size: 12px; }
+.measure-input-wrap { position: relative; display: block; }
+.fields .measure-field input { height: 40px; margin-top: 0; padding: 0 32px 0 11px; border-radius: 12px; font-size: 16px; }
+.measure-unit {
+  position: absolute; top: 50%; right: 10px; transform: translateY(-50%);
+  color: var(--muted); font-size: 11px; pointer-events: none;
+}
+.more-measures { grid-column: 1 / -1; padding: 0 10px 10px; border: 1px dashed var(--line); border-radius: 12px; }
+.more-measures > summary { padding: 8px 0; color: var(--accent); font-size: 12px; cursor: pointer; }
+.more-measures .measure-grid { padding-top: 2px; }
+.fit-field { display: grid; gap: 6px; }
+.fit-title { color: var(--ink); font-size: 12px; font-weight: 500; }
+.fit-options { display: flex; flex-wrap: wrap; gap: 7px; }
+.filter-size-label input { margin-top: 7px; }
+.filter-size-quick:empty { display: none; }
+
+/* 详情新增字段（仅有内容时由脚本插入） */
+.detail-extra { display: grid; gap: 10px; margin-top: 12px; }
+.detail-size { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); font-size: 14px; }
+.detail-extra-label { color: var(--muted); font-size: 12px; }
+.detail-size-value, .detail-fit-value { color: var(--ink); font-weight: 600; }
+.detail-measures, .detail-note {
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-2);
+}
+.detail-measures h4, .detail-note h4 { margin: 0 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.detail-measure-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin: 0; }
+.detail-measure-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.detail-measure-item dt { color: var(--muted); font-size: 11px; }
+.detail-measure-item dd { margin: 0; color: var(--ink); font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.detail-fit { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 14px; }
+.detail-note-text {
+  margin: 0; color: var(--ink); font-size: 14px; line-height: 1.65;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+}
+
+@media (max-width: 880px) {
+  .fields textarea { font-size: 16px; }
+  .size-clear { height: 44px; }
+  .size-chip, .fit-chip { min-height: 36px; padding: 5px 13px; }
+  .detail-size { font-size: 15px; }
+  .detail-note-text { font-size: 15px; }
+}
