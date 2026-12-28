@@ -288,10 +288,11 @@
     const bar = document.createElement('div');
     bar.id = 'outfitGroupBar';
     bar.className = 'outfit-group-bar';
-    const label = document.createElement('span');
-    label.className = 'outfit-group-label';
-    label.textContent = '分组';
-    bar.append(label);
+    const scroll = document.createElement('div');
+    scroll.id = 'outfitGroupScroll';
+    scroll.className = 'outfit-group-scroll';
+    scroll.setAttribute('role', 'group');
+    scroll.setAttribute('aria-label', '搭配分组筛选');
     const groups = Array.isArray(state.outfitGroups) ? state.outfitGroups : [];
     const makeChip = (id, text) => {
       const chip = document.createElement('button');
@@ -305,8 +306,9 @@
       };
       return chip;
     };
-    bar.append(makeChip('', '全部'));
-    for (const group of groups) bar.append(makeChip(group.id, group.name));
+    scroll.append(makeChip('', '全部'));
+    for (const group of groups) scroll.append(makeChip(group.id, group.name));
+    bar.append(scroll);
     const manage = document.createElement('button');
     manage.type = 'button';
     manage.id = 'outfitManageGroups';
@@ -315,6 +317,18 @@
     manage.onclick = () => openOutfitGroupManager();
     bar.append(manage);
     return bar;
+  }
+
+  function revealActiveGroupChip(bar) {
+    const scroller = bar && bar.querySelector('#outfitGroupScroll');
+    const active = scroller && scroller.querySelector('.outfit-group-chip.active');
+    if (!scroller || !active || !scroller.clientWidth) return;
+    const sr = scroller.getBoundingClientRect();
+    const ar = active.getBoundingClientRect();
+    if (ar.left >= sr.left - 1 && ar.right <= sr.right + 1) return;
+    const max = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    const target = scroller.scrollLeft + (ar.left - sr.left) - (scroller.clientWidth - ar.width) / 2;
+    scroller.scrollLeft = Math.max(0, Math.min(max, target));
   }
 
   function ensureGroupDialog() {
@@ -489,7 +503,10 @@
   window.renderOutfitsPage = outfits => {
     const box = $('#outfitsView');
     box.replaceChildren();
-    box.append(renderOutfitGroupBar());
+    const groupBar = renderOutfitGroupBar();
+    box.append(groupBar);
+    revealActiveGroupChip(groupBar);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => revealActiveGroupChip(groupBar));
     const list = [...outfits].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
     if (!list.length) {
       const empty = document.createElement('div');

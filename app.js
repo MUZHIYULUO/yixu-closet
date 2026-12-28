@@ -339,6 +339,13 @@ function subnavButton(label, iconDef, active, click) {
 function render() {
   reconcileState();
   const outfitsPage=state.page===PAGE_OUTFITS;
+  const quickStrip=$('#quick');
+  if (quickStrip) {
+    quickStrip.hidden=outfitsPage;
+    quickStrip.setAttribute('aria-hidden', outfitsPage?'true':'false');
+  }
+  const mainEl=document.querySelector('main');
+  if (mainEl) mainEl.classList.toggle('outfits-page',outfitsPage);
   const outfitsQuery=state.query.toLowerCase().trim();
   const visibleOutfits=state.outfits.filter(outfit=>(!outfitsQuery||outfit.name.toLowerCase().includes(outfitsQuery)) && (!state.outfitGroup||(outfit.groupIds||[]).includes(state.outfitGroup)));
   const items=state.items.filter(matches);
