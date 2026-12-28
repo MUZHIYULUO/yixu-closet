@@ -1,0 +1,15 @@
+.sample {
+  display:block;
+  height:var(--size);
+  max-width:100%;
+  aspect-ratio:3/4;
+  flex:none;
+  background:url(wardrobe.png) var(--x) var(--y) / 400% 300% no-repeat;
+  mix-blend-mode:multiply;
+  filter:brightness(1.025) contrast(1.03);
+  -webkit-mask-image:linear-gradient(to right,transparent,#000 9% 91%,transparent), linear-gradient(transparent,#000 7% 93%,transparent);
+  -webkit-mask-composite:source-in;
+  mask-image:linear-gradient(to right,transparent,#000 9% 91%,transparent), linear-gradient(transparent,#000 7% 93%,transparent);
+  mask-composite:intersect;
+}
+#preview .sample {position:absolute;inset:0;margin:auto;max-height:100%}

@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="milk-green">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>衣序 · 我的衣橱</title>
+  <meta name="theme-color" content="#205947">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="衣序">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <script src="boot.js"></script>
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon-180.png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="assets/samples.css">
+  <script defer src="storage.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="theme.js"></script>
+  <script defer src="categories.js"></script>
+  <script defer src="outfits.js"></script>
+  <script defer src="pwa.js"></script>
+  <script defer src="backup.js"></script>
+  <script defer src="editor.js"></script>
+</head>
+<body>
+  <section id="iosGuide" class="ios-guide" aria-labelledby="iosGuideTitle">
+    <div class="ios-guide-inner">
+      <img class="ios-guide-icon" src="assets/apple-touch-icon-180.png" width="88" height="88" alt="">
+      <p class="ios-guide-kicker">衣序 · iPhone 主屏幕应用</p>
+      <h1 id="iosGuideTitle">把「衣序」添加到主屏幕，再开始录入</h1>
+      <p class="ios-guide-lead">Safari 标签页与主屏幕应用的数据互不相通。请先按下面三步添加，再从主屏幕图标打开衣序开始录入，避免衣物“找不到”或重复录入。</p>
+      <p id="iosOtherBrowserNote" class="ios-guide-warn" hidden>你当前使用的是非 Safari 的 iOS 浏览器，无法直接添加到主屏幕。请先复制本页网址，在 Safari 中打开后再添加到主屏幕。</p>
+      <ol class="ios-steps">
+        <li>
+          <span class="ios-step-num">1</span>
+          <div>
+            <strong>点 Safari 的「分享」按钮</strong>
+            <p>在地址栏下方（部分版本在上方）找到方框内向上箭头的分享图标
+              <svg class="ios-share-glyph" viewBox="0 0 24 26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v14M7 7l5-5 5 5M5 12H3.5v11h17V12H19"/></svg>
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="ios-step-num">2</span>
+          <div>
+            <strong>在分享菜单里向上滑，选「添加到主屏幕」</strong>
+            <p>如果没有看到，滑到菜单底部点「编辑操作」添加；不要选「添加到书签」。</p>
+          </div>
+        </li>
+        <li>
+          <span class="ios-step-num">3</span>
+          <div>
+            <strong>保持名称「衣序」，点右上角「添加」</strong>
+            <p>回到主屏幕，点新出现的「衣序」图标（独立窗口）打开，就可以开始录入衣物。</p>
+          </div>
+        </li>
+      </ol>
+      <div class="ios-prep" role="status" aria-live="polite">
+        <span class="prep-dot" aria-hidden="true"></span>
+        <strong>离线准备</strong>
+        <span id="iosOfflineStatus">正在检查离线缓存…</span>
+        <button type="button" id="iosRetryOffline" hidden>重试</button>
+      </div>
+      <p class="ios-guide-note">首次添加请保持联网，等上面显示“离线已准备好”后，主屏幕里的衣序即可断网使用。</p>
+      <p class="ios-guide-note">之前若已在 Safari 里录入过衣物：请回到 Safari 打开衣序，进入「衣橱设置 → 导出备份」保存备份文件，再从主屏幕应用中导入。</p>
+    </div>
+  </section>
+  <button id="shade" aria-label="收起菜单" tabindex="-1"></button>
+  <aside id="sidebar" aria-label="衣橱导航">
+    <div class="brand">
+      <svg viewBox="0 0 46 40" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 10a6 6 0 1 1 9 5q-3 1-3 5L4 31q-4 4 2 4h34q5 0 2-4L23 20"/>
+        <path d="M31 19Q32 10 43 10Q42 20 31 19" fill="currentColor" stroke="none"/>
+      </svg>
+      衣序 <em>Closet</em>
+      <button class="mobile icon-btn" id="closeNav" aria-label="关闭菜单" data-icon="x"></button>
+    </div>
+    <nav id="categories" aria-label="衣物分类"></nav>
+    <div class="aside-foot">
+      <svg class="sketch" viewBox="0 0 200 116" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M15 107h171M34 106V13q0-7 7-7h91q7 0 7 7v93M34 96h105M28 107h12m94 0h11"/>
+        <path d="M56 11c0-6 7-5 5 0l-2 3v3L42 25h34l-17-8m18-6c0-6 7-5 5 0l-2 3v3L63 25h34l-17-8m18-6c0-6 7-5 5 0l-2 3v3L84 25h34l-17-8"/>
+        <path d="M52 20l-8 4-6 37 8 1 3-16-2 34q12 4 26 0l-2-34 4 16 7-1-8-37-8-4q-5 8-14 0Z" fill="#dbe4d9"/>
+        <path d="M52 20l-2 10 4 1-2 3 8 10-1 37m7-61-6 24m-10 8q6 4 15 0"/>
+        <path d="M73 20l-9 5-6 34 8 2 4-18-1 26q11 3 23 0l-2-27 4 17 6-1-5-33-9-5q-6 7-13 0Z" fill="#faf8ef"/>
+        <path d="M73 20l3 9 4-6 4 6 2-9m-6 4v46m-19-16 6 2"/>
+        <path d="M94 20l-10 5-4 16 8 2 4-9 1 9-9 41q15 5 34 0l-9-41 1-9 4 9 8-2-4-16-10-5q-6 11-14 0Z" fill="#e1e9df"/>
+        <path d="M93 43q7 2 16 0M98 49l-4 31m10-28 3 29"/>
+        <path d="M163 86q2-36 11-46m-11 45q0-25-13-34m13 34q4-15 17-22"/>
+        <path fill="currentColor" d="M168 56q-1-16 13-21-2 14-13 21m-10 8q-13-3-13-18 12 4 13 18m10 10q5-13 18-14-4 12-18 14m-7 6q-2-11-15-13 5 12 15 13"/>
+        <path d="M152 85h23l-4 21h-15Z" fill="#f3e8d9"/>
+      </svg>
+      <button class="nav-btn" id="settings" data-icon="gear">衣橱设置</button>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <div class="head-title">
+        <h1 id="heading">我的衣橱</h1>
+        <span id="count" aria-live="polite"></span>
+      </div>
+      <label class="search" id="searchBox" data-icon="search"><input id="query" type="search" placeholder="搜索衣物" aria-label="搜索衣物"></label>
+      <div class="head-actions">
+        <button type="button" class="search-toggle mobile" id="searchToggle" data-icon="search" aria-label="搜索衣物" aria-controls="searchBox" aria-expanded="false"></button>
+        <button class="primary" data-icon="plus" id="add">添加衣物</button>
+      </div>
+    </header>
+    <div id="iosOfflineBanner" hidden role="status" aria-live="polite">
+      <span class="prep-dot" aria-hidden="true"></span>
+      <span id="iosOfflineBannerText">正在准备离线使用，请保持联网…</span>
+      <button type="button" id="iosOfflineRetry" hidden>重试</button>
+    </div>
+    <div id="installBar" hidden>
+      <img src="assets/icon-192.png" alt="" width="34" height="34">
+      <span>安装衣序，离线也能用</span>
+      <button id="installNow">安装</button>
+      <button id="dismissInstall" class="icon-btn" data-icon="x" aria-label="暂不安装"></button>
+    </div>
+    <div class="mobile" id="quick" aria-label="衣物分类"></div>
+    <section class="toolbar" aria-label="筛选和排序">
+      <div class="tools">
+        <label class="sort" data-icon="down">
+          <select aria-label="排序方式" id="sort"><option>最新添加</option><option>最早添加</option><option>名称排序</option></select>
+          <span class="sort-face" aria-hidden="true">
+            <svg class="icon sort-glyph" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/></svg>
+            <span class="sort-label">排序</span>
+          </span>
+        </label>
+        <span class="tool-divider" aria-hidden="true"></span>
+        <button id="filter" data-icon="filter" aria-label="筛选" title="筛选"><span>筛选</span></button>
+        <span class="tool-divider" aria-hidden="true"></span>
+        <div class="views">
+          <button class="icon-btn" id="grid" data-icon="grid" title="网格视图" aria-label="网格视图" aria-pressed="true"></button>
+          <button class="icon-btn" id="list" data-icon="list" title="列表视图" aria-label="列表视图" aria-pressed="false"></button>
+        </div>
+      </div>
+    </section>
+    <div id="applied"></div>
+    <div id="subnav" aria-label="小类" hidden></div>
+    <section id="items" aria-label="衣物列表"></section>
+    <section id="outfitsView" aria-label="我的搭配" hidden></section>
+    <div id="empty" hidden><div data-icon="hanger"></div><h2></h2><button class="primary"></button></div>
+  </main>
+  <nav id="bottomNav" class="bottom-nav mobile" aria-label="底部导航">
+    <button type="button" class="bnav-btn" data-page="all" data-icon="hanger" aria-label="衣橱"><span>衣橱</span></button>
+    <button type="button" class="bnav-btn" data-page="outfits" data-icon="outfit" aria-label="搭配"><span>搭配</span></button>
+    <button type="button" class="bnav-btn" data-page="favorites" data-icon="heart" aria-label="收藏"><span>收藏</span></button>
+    <button type="button" class="bnav-btn" id="bottomSettings" data-icon="gear" aria-label="设置"><span>设置</span></button>
+  </nav>
+
+  <dialog id="edit" aria-labelledby="editTitle">
+    <form id="form">
+      <div class="dialog-head"><h2 id="editTitle"></h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+      <div class="edit-body">
+        <div>
+          <button type="button" id="preview" aria-label="选择或更换照片"></button>
+          <input type="file" id="photo" accept="image/*" hidden>
+          <p class="note" id="photoNote"></p>
+        </div>
+        <div class="fields">
+          <label>衣物名称<input id="name" maxlength="40" placeholder="例如 米色针织衫" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+          <div class="pair">
+            <label>大类<select id="category"></select></label>
+            <label>小类<select id="type"></select></label>
+          </div>
+          <fieldset><legend>颜色</legend><div class="palette" id="color"></div></fieldset>
+        </div>
+      </div>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button type="button" id="delete" class="danger" data-icon="trash">删除</button>
+        <button type="button" data-close>取消</button><button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="panel" aria-labelledby="panelTitle">
+    <div class="dialog-head"><h2 id="panelTitle"></h2><button class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <div id="content"></div>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button id="back" data-close>取消</button><button id="confirm" class="primary"></button></div>
+  </dialog>
+  <dialog id="itemDetail" aria-labelledby="itemDetailTitle">
+    <div class="dialog-head detail-topbar">
+      <button type="button" id="detailBack" class="icon-btn round-btn" data-icon="back" data-close aria-label="返回"></button>
+      <h2 id="itemDetailTitle">衣物详情</h2>
+      <button type="button" id="detailEdit" class="detail-edit">编辑</button>
+    </div>
+    <div id="itemDetailBody" class="detail-body"></div>
+    <p class="error" role="alert"></p>
+  </dialog>
+  <dialog id="outfitPicker" aria-labelledby="outfitPickerTitle">
+    <div class="dialog-head"><h2 id="outfitPickerTitle">选择衣物</h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <p class="picker-tip">选择一件或多件衣物，下一步会自动排版；之后可继续调整位置、大小和角度。</p>
+    <div id="outfitPickerBody" class="picker-body"></div>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <span id="outfitPickCount" class="pick-count">已选 0 件</span>
+      <button type="button" data-close>取消</button>
+      <button type="button" id="outfitPickNext" class="primary">下一步：排版</button>
+    </div>
+  </dialog>
+  <dialog id="outfitEditor" aria-labelledby="outfitEditorTitle">
+    <div class="dialog-head editor-topbar mobile">
+      <button type="button" class="icon-btn round-btn" data-icon="back" data-close aria-label="返回"></button>
+      <h2 id="outfitEditorTopTitle">新建搭配</h2>
+      <button type="button" id="outfitSaveTop" class="save-pill">保存</button>
+    </div>
+    <div class="dialog-head editor-desktop-head"><h2 id="outfitEditorTitle">新建搭配</h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <div id="outfitEditorBody" class="outfit-editor-body">
+      <label class="outfit-name-label"><span class="sr-only">搭配名称</span><input id="outfitName" maxlength="30" placeholder="例如 周末通勤" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+      <div id="outfitCoverRow" class="outfit-cover-row">
+        <div id="outfitCoverPreview" class="outfit-cover-preview"></div>
+        <div class="outfit-cover-actions">
+          <p class="note" id="outfitCoverNote"></p>
+          <div class="cover-buttons">
+            <button type="button" id="outfitCoverUpload" data-icon="upload"><span>从相册选封面</span></button>
+            <button type="button" id="outfitCoverReset" hidden>改用布局封面</button>
+          </div>
+        </div>
+      </div>
+      <p id="outfitMissingNote" class="note warn" hidden></p>
+      <div id="outfitBoardWrap" class="outfit-board-wrap">
+        <div id="outfitBoard" class="outfit-board" aria-label="搭配排版画布"></div>
+        <div id="outfitLayerPanel" class="outfit-layer-panel">
+          <button type="button" id="outfitLayerToggle" class="layer-toggle" data-icon="layers" aria-expanded="false" aria-controls="outfitLayerList"><span id="outfitLayerSummary">图层列表</span><span class="layer-arrow">展开</span></button>
+          <div id="outfitLayerList" class="layer-list" hidden></div>
+        </div>
+      </div>
+      <p class="outfit-hint">点选衣物后可拖动位置；双指捏合缩放、旋转；同一重叠处连续轻点可切换选中不同衣物；也可用下方按钮微调。</p>
+      <div id="outfitPieceTools" class="outfit-piece-tools"></div>
+      <div class="outfit-extra-tools">
+        <button type="button" id="outfitReselect" data-icon="edit"><span>重新选择衣物</span></button>
+        <button type="button" id="outfitRelayout"><span>自动排版</span></button>
+      </div>
+    </div>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="outfitDelete" class="danger" data-icon="trash" hidden>删除</button>
+      <button type="button" data-close>取消</button>
+      <button type="button" id="outfitSave" class="primary">保存搭配</button>
+    </div>
+    <div class="outfit-mobile-tools mobile">
+      <button type="button" id="outfitReselectMobile" data-icon="plus">选衣物</button>
+      <button type="button" id="outfitRelayoutMobile" data-icon="grid">自动排版</button>
+      <button type="button" id="outfitCoverMobile" data-icon="image">设封面</button>
+    </div>
+  </dialog>
+  <dialog id="outfitView" aria-labelledby="outfitViewTitle">
+    <div class="dialog-head"><h2 id="outfitViewTitle"></h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <div id="outfitViewBody" class="outfit-view-body"></div>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="outfitViewDelete" class="danger" data-icon="trash">删除</button>
+      <button type="button" data-close>关闭</button>
+      <button type="button" id="outfitViewEdit" class="primary">修改搭配</button>
+    </div>
+  </dialog>
+  <dialog id="categoryDialog" aria-labelledby="categoryTitle">
+    <div class="dialog-head"><h2 id="categoryTitle">分类管理</h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <div id="categoryBody" class="cat-body"></div>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="addTopCategory" class="primary">新增大类</button>
+      <button type="button" data-close>完成</button>
+    </div>
+  </dialog>
+  <dialog id="askDialog" aria-labelledby="askTitle">
+    <div class="dialog-head"><h2 id="askTitle"></h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <p id="askBody" class="ask-message"></p>
+    <label id="askField" class="ask-field" hidden><input id="askInput" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button type="button" id="askCancel">取消</button><button type="button" id="askOk" class="primary">确定</button></div>
+  </dialog>
+  <dialog id="iconDialog" aria-labelledby="iconTitle">
+    <div class="dialog-head"><h2 id="iconTitle"></h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <div id="iconBody" class="icon-body">
+      <section>
+        <h3>内置线条图标</h3>
+        <div id="builtinIconGrid" class="icon-grid"></div>
+      </section>
+      <section>
+        <h3>从衣橱照片选择</h3>
+        <div id="itemPhotoChoices" class="photo-choices"></div>
+      </section>
+      <section>
+        <h3>从相册上传</h3>
+        <button type="button" id="uploadCategoryPhoto" class="photo-upload" data-icon="upload"><span>选择照片并裁剪</span></button>
+        <p class="note">拖动与缩放裁剪为方形缩略图，缩略图独立保存，不随衣物照片变化。</p>
+      </section>
+    </div>
+    <div class="actions"><button type="button" data-close>取消</button></div>
+  </dialog>
+  <dialog id="cropDialog" aria-labelledby="cropTitle">
+    <div class="dialog-head"><h2 id="cropTitle">裁剪图标</h2><button type="button" class="icon-btn" data-icon="x" data-close aria-label="关闭"></button></div>
+    <div class="crop-wrap">
+      <div id="cropView" class="crop-view"><img id="cropImage" alt=""></div>
+      <p class="note">拖动图片调整位置，滑动滑块缩放</p>
+      <input type="range" id="cropZoom" min="1" max="3" step="0.01" value="1" aria-label="缩放">
+    </div>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button type="button" id="cropCancel">取消</button><button type="button" id="cropSave" class="primary">使用这张图</button></div>
+  </dialog>
+  <dialog id="themeDialog" class="theme-dialog" aria-labelledby="themeTitle">
+    <div class="theme-sheet">
+      <div class="theme-head">
+        <button type="button" id="themeCancel">取消</button>
+        <h2 id="themeTitle">主题颜色</h2>
+        <button type="button" id="themeDone">完成</button>
+      </div>
+      <div id="themeGrid" class="theme-grid" role="radiogroup" aria-label="主题颜色"></div>
+      <p class="theme-note">仅调整界面配色，衣物照片和颜色标签保持原样</p>
+    </div>
+  </dialog>
+  <input type="file" id="categoryPhotoFile" accept="image/*" hidden>
+  <input type="file" id="outfitCoverFile" accept="image/*" hidden>
+  <div id="toast" role="status"></div>
+</body>
+</html>

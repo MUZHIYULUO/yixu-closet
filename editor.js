@@ -1,0 +1,338 @@
+(() => {
+  'use strict';
+  const store = window.wardrobeStore;
+  const edit = $('#edit'), panel = $('#panel'), preview = $('#preview');
+  const category = $('#category'), type = $('#type'), fileInput = $('#photo');
+  const submit = $('#form button[type=submit]');
+  let draft;
+
+  function error(dialog, message = '') {
+    dialog.querySelector('.error').textContent = message;
+  }
+
+  for (const dialog of [edit, panel]) {
+    dialog.querySelectorAll('[data-close]').forEach(button => {
+      button.onclick = () => dialog.close();
+    });
+    dialog.oncancel = event => {
+      if (dialog.inert) event.preventDefault();
+    };
+    dialog.onclick = event => {
+      if (event.target !== panel || panel.inert) return;
+      const box = panel.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right ||
+          event.clientY < box.top || event.clientY > box.bottom) panel.close();
+    };
+  }
+
+  async function commit(dialog, write, message, reveal) {
+    if (dialog.inert) return;
+    dialog.inert = true;
+    error(dialog);
+    try {
+      await write();
+    } catch (e) {
+      error(dialog, e.message || '操作失败，请重试');
+      return;
+    } finally {
+      dialog.inert = false;
+    }
+    dialog.close();
+    if (edit.open) edit.close();
+    try {
+      await refresh(reveal);
+      toast(message);
+    } catch {
+      toast(message + '，请刷新页面查看');
+    }
+  }
+
+  function options(select, choices, current, allLabel) {
+    select.replaceChildren();
+    if (allLabel) select.add(new Option(allLabel, ''));
+    const list = [...choices];
+    // 旧数据里若出现已不存在的分类名，保留为临时选项，避免编辑时静默改变归属。
+    if (current && !list.includes(current)) list.push(current);
+    for (const name of list) select.add(new Option(name, name));
+    if (current && list.includes(current)) select.value = current;
+    else if (list.length) select.value = list[0];
+  }
+
+  function topNames() {
+    return categoryTree.map(top => top.name);
+  }
+
+  function childNames(topName) {
+    const top = topByName(topName);
+    return top ? top.children.map(child => child.name) : [];
+  }
+
+  function pressed(button, selected) {
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+
+  function palette(container, value, change) {
+    container.replaceChildren();
+    for (const [name, color] of Object.entries(colors)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.style.background = color;
+      button.title = name;
+      button.setAttribute('aria-label', name);
+      pressed(button, name === value);
+      button.onclick = () => {
+        value = value === name ? '' : name;
+        for (const swatch of container.children) pressed(swatch, swatch.title === value);
+        change(value);
+      };
+      container.append(button);
+    }
+  }
+
+  function showPhoto() {
+    if (draft.photo) preview.replaceChildren(picture(draft.photo));
+    else preview.innerHTML = icon('upload') + '<span>选择照片</span>';
+    $('#photoNote').textContent = draft.photo
+      ? (draft.photo.startsWith('sample:') ? '示例衣物 · 点击更换照片' : '点击更换照片')
+      : (window.YixuNative || (window.__yixuIOS && window.__yixuIOS.ios)
+        ? '从相册选择或拍照'
+        : '也可以拖入一张衣物照片');
+  }
+
+  async function choose(files) {
+    if (!files.length || submit.disabled || edit.inert) return;
+    if (files.length > 1) return error(edit, '请每次选择一张照片');
+    const current = draft;
+    error(edit);
+    submit.disabled = true;
+    $('#photoNote').textContent = '正在处理照片…';
+    try {
+      current.photo = await store.photo(files[0]);
+    } catch (e) {
+      if (draft === current) error(edit, e.message || '无法处理这张图片，请换一张');
+    } finally {
+      if (draft === current) {
+        submit.disabled = false;
+        showPhoto();
+      }
+    }
+  }
+  preview.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    choose(fileInput.files);
+    fileInput.value = '';
+  };
+  edit.ondragover = event => {
+    event.preventDefault();
+    preview.classList.add('drag');
+  };
+  edit.ondragleave = event => {
+    if (!edit.contains(event.relatedTarget)) preview.classList.remove('drag');
+  };
+  edit.ondrop = event => {
+    event.preventDefault();
+    preview.classList.remove('drag');
+    choose(event.dataTransfer.files);
+  };
+  category.onchange = () => options(type, childNames(category.value), '');
+
+  window.openEditor = item => {
+    if (!categoryTree.length) {
+      toast('请先在衣橱设置中创建分类');
+      return;
+    }
+    let defaultCategory = '';
+    if (item) defaultCategory = item.category;
+    else if (state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES) {
+      const top = topById(state.page);
+      if (top) defaultCategory = top.name;
+    }
+    if (!item && (!defaultCategory || !topByName(defaultCategory))) {
+      defaultCategory = categoryTree[0].name;
+    }
+    let defaultType = item ? item.type : '';
+    if (!item) {
+      const found = state.typeId ? subById(state.typeId) : null;
+      if (found && found.top.name === defaultCategory) defaultType = found.sub.name;
+    }
+    draft = item ? { ...item } : {
+      id: crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join(''),
+      createdAt: Date.now(), favorite: state.page === PAGE_FAVORITES,
+      name: '', photo: '',
+      category: defaultCategory, type: defaultType, color: state.color
+    };
+    if ('season' in draft) delete draft.season;
+    if (!draft.category || (!item && !topByName(draft.category))) draft.category = categoryTree[0].name;
+    const choices = childNames(draft.category);
+    if (!draft.type || (!item && !choices.includes(draft.type))) draft.type = choices[0] || '';
+    $('#editTitle').textContent = item ? '编辑衣物' : '添加衣物';
+    $('#name').value = draft.name || '';
+    $('#delete').hidden = !item;
+    submit.disabled = false;
+    preview.classList.remove('drag');
+    showPhoto();
+    options(category, topNames(), draft.category);
+    options(type, childNames(draft.category), draft.type);
+    palette($('#color'), draft.color, value => draft.color = value);
+    error(edit);
+    edit.showModal();
+  };
+
+  $('#form').onsubmit = event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    if (!draft.photo) {
+      preview.focus();
+      return error(edit, '请选择一张衣物照片');
+    }
+    const cat = category.value, kind = type.value;
+    const top = topByName(cat);
+    if (!top || !top.children.some(child => child.name === kind)) {
+      return error(edit, '请选择有效的分类和小类');
+    }
+    const item = { ...draft, name: $('#name').value.trim() || kind,
+      category: cat, type: kind };
+    commit(edit, () => store.save(item), '衣物已保存', item);
+  };
+
+  function showPanel(title, html, label, action, danger = false) {
+    error(panel);
+    $('#panelTitle').textContent = title;
+    $('#content').innerHTML = html;
+    $('#back').textContent = label ? '取消' : '关闭';
+    const confirm = $('#confirm');
+    confirm.hidden = !label;
+    confirm.textContent = label;
+    confirm.classList.toggle('danger', danger);
+    confirm.onclick = action;
+    if (!panel.open) panel.showModal();
+    if (danger) $('#back').focus();
+  }
+
+  $('#delete').onclick = () => {
+    showPanel('删除衣物？', '<p></p>', '删除', () => {
+      commit(panel, () => store.remove(draft.id), '衣物已删除');
+    }, true);
+    $('#content p').textContent = '将删除「' + draft.name + '」及照片，删除后无法恢复。';
+  };
+
+  window.openFilter = () => {
+    let color = state.color;
+    showPanel('筛选衣物', `<div class="fields">
+      <label>大类<select id="filterCategory"></select></label>
+      <label>小类<select id="filterType"></select></label>
+      <fieldset><legend>颜色</legend><div class="palette" id="filterColor"></div></fieldset>
+      <button id="resetFilter">重置筛选</button>
+    </div>`, '应用筛选', () => {
+      applyFilter(group.value, kind.value, color);
+      panel.close();
+    });
+    const group = $('#filterCategory'), kind = $('#filterType');
+    group.replaceChildren();
+    group.add(new Option('全部衣物', PAGE_ALL));
+    group.add(new Option('我的收藏', PAGE_FAVORITES));
+    for (const top of categoryTree) group.add(new Option(top.name, top.id));
+    group.value = [...group.options].some(option => option.value === state.page) ? state.page : PAGE_ALL;
+    function updateTypes(current) {
+      kind.replaceChildren();
+      kind.add(new Option('全部小类', ''));
+      const key = group.value;
+      if (key !== PAGE_ALL && key !== PAGE_FAVORITES) {
+        const top = topById(key);
+        if (top) for (const child of top.children) kind.add(new Option(child.name, child.id));
+      } else {
+        for (const top of categoryTree) {
+          if (!top.children.length) continue;
+          const optgroup = document.createElement('optgroup');
+          optgroup.label = top.name;
+          for (const child of top.children) optgroup.append(new Option(child.name, child.id));
+          kind.append(optgroup);
+        }
+      }
+      const valid = [...kind.options].some(option => option.value === current);
+      kind.value = valid ? current : '';
+    }
+    group.onchange = () => updateTypes('');
+    updateTypes(state.typeId);
+    const renderColors = () => palette($('#filterColor'), color, value => color = value);
+    renderColors();
+    $('#resetFilter').onclick = () => {
+      group.value = PAGE_ALL;
+      updateTypes('');
+      color = '';
+      renderColors();
+    };
+  };
+
+  window.renderBackupMeta = () => {
+    const el = document.getElementById('backupLast');
+    if (!el) return;
+    let record = null;
+    try {
+      record = JSON.parse(localStorage.getItem('yixu-last-backup') || 'null');
+    } catch {
+      record = null;
+    }
+    if (!record || !Number.isFinite(record.at)) {
+      el.textContent = '尚未导出过备份。建议定期导出，并保存到「文件」、iCloud 等安全位置。';
+      return;
+    }
+    const date = new Date(record.at);
+    const pad = n => String(n).padStart(2, '0');
+    const dateText = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+    const days = Math.max(0, Math.floor((Date.now() - record.at) / 86400000));
+    el.textContent = days >= 30
+      ? '上次导出备份：' + dateText + '（已超过 30 天，建议再次导出）'
+      : '上次导出备份：' + dateText + '（建议每月或大量更新后再次导出）';
+  };
+
+  window.openSettings = () => {
+    const ids = state.items.filter(item => item.photo.startsWith('sample:')).map(item => item.id);
+    const isIOS = Boolean(window.__yixuIOS && window.__yixuIOS.ios);
+    const backupIntro = isIOS
+      ? '衣物、分类、搭配与封面只保存在这台设备的这个应用里，不会自动同步。换手机、卸载或清除网站数据前，请先导出备份保存到「文件」或 iCloud。'
+      : '照片只保存在本机，不会自动同步。换手机、卸载或清除浏览器数据前，请先导出备份并妥善保管。';
+    showPanel('衣橱设置', `<section id="installInfo"></section>
+      <h3>外观</h3>
+      <button type="button" id="themeEntry" class="theme-entry">
+        <span class="theme-entry-swatch" id="themeEntrySwatch" aria-hidden="true"></span>
+        <span class="theme-entry-text"><strong>主题颜色</strong><small id="themeEntryName">奶杏松绿</small></span>
+        <span class="theme-entry-arrow" aria-hidden="true">›</span>
+      </button>
+      <h3>分类管理</h3>
+      <p>自定义大类与小类的名称、顺序和图标；改名后已有衣物关联自动保留。</p>
+      <div class="backup-tools"><button id="manageCategories">管理分类与图标</button></div>
+      <h3>本机备份</h3>
+      <p>${backupIntro}</p>
+      <div class="backup-tools" id="backupTools"><button id="exportData">导出备份</button><button id="importData">导入备份</button>
+      <input id="backupFile" type="file" accept=".json,application/json,text/plain" hidden></div>
+      <p id="backupStatus" role="status"></p>
+      <p id="backupLast" class="note backup-meta"></p>
+      <p class="note backup-reminder">建议定期备份：每次大量更新衣物或搭配后，或至少每月导出一次，并保存到「文件」、iCloud 等安全位置。</p>
+      <p>当前有 ${ids.length} 件示例衣物。</p>`, '', null);
+    window.installInfo();
+    window.renderBackupMeta();
+    if (window.updateThemeEntry) window.updateThemeEntry();
+    if (window.YixuNative) $('#backupTools').previousElementSibling.textContent = '换机或清除应用数据前，导出包含照片的备份文件，保存在手机的「下载」目录。';
+    window.setupBackup(showPanel, commit);
+    $('#themeEntry').onclick = () => {
+      if (panel.inert) return;
+      if (window.openThemeDialog) window.openThemeDialog();
+    };
+    $('#manageCategories').onclick = () => {
+      if (panel.inert) return;
+      panel.close();
+      window.openCategoryManager();
+    };
+    if (!ids.length) return;
+    const clear = document.createElement('button');
+    clear.className = 'danger';
+    clear.textContent = '清空示例衣物';
+    clear.onclick = () => {
+      showPanel('清空示例衣物？', `<p>将永久删除仍使用示例照片的 ${ids.length} 件衣物。你添加的衣物和换过照片的示例都会保留。</p>`,
+        '确认清空', () => commit(panel, () => store.removeMany(ids), '示例衣物已清空'), true);
+    };
+    $('#content').append(clear);
+  };
+})();

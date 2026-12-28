@@ -1,0 +1,1437 @@
+(() => {
+  'use strict';
+
+  const store = window.wardrobeStore;
+  const detailDialog = $('#itemDetail');
+  const pickerDialog = $('#outfitPicker');
+  const editorDialog = $('#outfitEditor');
+  const viewDialog = $('#outfitView');
+  const editorBoard = $('#outfitBoard');
+  const coverFileInput = $('#outfitCoverFile');
+
+  let detailItemId = null;
+  let pickerState = null;
+  let editorState = null;
+  let viewOutfitId = null;
+  let savingOutfit = false;
+  let activePointers = new Map();
+  let gesture = null;
+  let lastTap = null;
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function normalizeAngle(degrees) {
+    let value = ((degrees % 360) + 360) % 360;
+    if (value > 180) value -= 360;
+    return value;
+  }
+
+  function pieceOpacity(piece) {
+    if (!piece || piece.opacity === undefined || piece.opacity === null) return 100;
+    const value = Number(piece.opacity);
+    return Number.isFinite(value) ? clamp(value, 0, 100) : 100;
+  }
+
+  function pieceLocked(piece) {
+    return Boolean(piece && piece.locked === true);
+  }
+
+  function isPieceHidden(piece) {
+    return Boolean(editorState && editorState.hiddenIds && editorState.hiddenIds.has(piece.itemId));
+  }
+
+  function layerBadge(text, extra) {
+    const badge = document.createElement('span');
+    badge.className = 'layer-badge' + (extra ? ' ' + extra : '');
+    badge.textContent = text;
+    return badge;
+  }
+
+  function setDialogError(dialog, message = '') {
+    const box = dialog.querySelector('.error');
+    if (box) box.textContent = message;
+  }
+
+  function itemById(id) {
+    return state.items.find(item => item.id === id) || null;
+  }
+
+  function outfitById(id) {
+    return state.outfits.find(outfit => outfit.id === id) || null;
+  }
+
+  function newOutfitId() {
+    const used = new Set(state.outfits.map(outfit => outfit.id));
+    let id;
+    do {
+      const tail = crypto.randomUUID
+        ? crypto.randomUUID()
+        : Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      id = ('outfit-' + tail).slice(0, 64);
+    } while (used.has(id));
+    return id;
+  }
+
+  function nextOutfitName() {
+    const names = new Set(state.outfits.map(outfit => outfit.name));
+    let index = state.outfits.length + 1;
+    let name = '搭配 ' + index;
+    while (names.has(name)) {
+      index += 1;
+      name = '搭配 ' + index;
+    }
+    return name;
+  }
+
+  /* --------------------------------- 自动排版 -------------------------------- */
+
+  function autoLayout(ids) {
+    const count = ids.length;
+    if (!count) return [];
+    const presets = {
+      1: { positions: [[50, 50]], scale: 1.25, rotations: [0] },
+      2: { positions: [[32, 50], [68, 50]], scale: 0.94, rotations: [-4, 4] },
+      3: { positions: [[50, 28], [28, 72], [72, 72]], scale: 0.86, rotations: [0, -5, 5] },
+      4: { positions: [[29, 29], [71, 29], [29, 71], [71, 71]], scale: 0.72, rotations: [-4, 4, -3, 3] },
+    };
+    if (presets[count]) {
+      const preset = presets[count];
+      return ids.map((itemId, index) => ({
+        itemId,
+        x: preset.positions[index][0],
+        y: preset.positions[index][1],
+        scale: preset.scale,
+        rotation: preset.rotations[index] || 0,
+        opacity: 100,
+        locked: false,
+      }));
+    }
+    const columns = count <= 6 ? 2 : 3;
+    const rows = Math.ceil(count / columns);
+    const scale = columns === 2 ? (rows <= 3 ? 0.7 : 0.6) : 0.52;
+    const rotations = [-4, 3, 0, -3, 4, 0];
+    return ids.map((itemId, index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      const inRow = Math.min(columns, count - row * columns);
+      const offset = (columns - inRow) / 2;
+      return {
+        itemId,
+        x: ((column + 0.5 + offset) / columns) * 100,
+        y: ((row + 0.5) / rows) * 100,
+        scale,
+        rotation: rotations[index % rotations.length],
+        opacity: 100,
+        locked: false,
+      };
+    });
+  }
+
+  function applySelectionToDraft(draft, ids) {
+    const existing = new Map(draft.items.map(piece => [piece.itemId, piece]));
+    const generated = autoLayout(ids);
+    draft.items = ids.map((id, index) => existing.has(id)
+      ? { ...existing.get(id) }
+      : { ...generated[index] });
+  }
+
+  /* --------------------------------- 展示组件 -------------------------------- */
+
+  function pieceStyle(piece) {
+    return {
+      left: piece.x + '%',
+      top: piece.y + '%',
+      width: (42 * piece.scale) + '%',
+      transform: 'translate(-50%, -50%) rotate(' + piece.rotation + 'deg)',
+      opacity: String(pieceOpacity(piece) / 100),
+    };
+  }
+
+  function createPieceElement(piece, item) {
+    const el = document.createElement('div');
+    el.className = 'outfit-piece';
+    el.dataset.itemId = piece.itemId;
+    Object.assign(el.style, pieceStyle(piece));
+    el.append(picture(item.photo));
+    return el;
+  }
+
+  function buildBoardElement(outfit, className, interactive) {
+    const visible = outfit.items.filter(piece => itemById(piece.itemId));
+    if (!visible.length) return null;
+    const board = document.createElement('div');
+    board.className = 'outfit-board' + (className ? ' ' + className : '');
+    outfit.items.forEach((piece, index) => {
+      const item = itemById(piece.itemId);
+      if (!item) return;
+      const el = createPieceElement(piece, item);
+      if (interactive) el.dataset.index = String(index);
+      board.append(el);
+    });
+    return board;
+  }
+
+  function outfitThumbnail(outfit) {
+    const box = document.createElement('div');
+    box.className = 'outfit-thumb';
+    if (outfit.cover && outfit.cover.kind === 'photo' && outfit.cover.src) {
+      const img = new Image();
+      img.alt = '';
+      img.src = outfit.cover.src;
+      box.append(img);
+      return box;
+    }
+    const board = buildBoardElement(outfit, 'outfit-board-mini', false);
+    if (board) {
+      box.append(board);
+    } else {
+      const empty = document.createElement('span');
+      empty.className = 'outfit-thumb-empty';
+      empty.textContent = '暂无衣物';
+      box.append(empty);
+    }
+    return box;
+  }
+
+  function visibleItemCount(outfit) {
+    return outfit.items.filter(piece => itemById(piece.itemId)).length;
+  }
+
+  /* --------------------------------- 搭配列表页 ------------------------------- */
+
+  window.renderOutfitsPage = outfits => {
+    const box = $('#outfitsView');
+    box.replaceChildren();
+    const list = [...outfits].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'outfits-empty';
+      empty.innerHTML = icon('hanger');
+      const title = document.createElement('h2');
+      title.textContent = state.query ? '没有符合条件的搭配' : '还没有搭配';
+      const tip = document.createElement('p');
+      tip.className = 'note';
+      tip.textContent = state.query ? '换个关键词试试，或新建一套搭配。' : '从衣橱里选几件衣物，自动排版成一套搭配，还能用相册真人穿搭照当封面。';
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'primary';
+      action.textContent = state.query ? '清除搜索' : '新建搭配';
+      action.onclick = () => {
+        if (state.query) {
+          state.query = '';
+          $('#query').value = '';
+          render();
+        } else {
+          window.openOutfitPicker();
+        }
+      };
+      empty.append(title, tip, action);
+      box.append(empty);
+      return;
+    }
+    const grid = document.createElement('div');
+    grid.className = 'outfit-grid';
+    for (const outfit of list) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'outfit-card';
+      card.dataset.outfitId = outfit.id;
+      card.append(outfitThumbnail(outfit));
+      const info = document.createElement('span');
+      info.className = 'outfit-card-info';
+      const name = document.createElement('strong');
+      name.textContent = outfit.name;
+      const meta = document.createElement('span');
+      meta.className = 'outfit-card-meta';
+      const visible = visibleItemCount(outfit);
+      const missing = outfit.items.length - visible;
+      meta.textContent = visible + ' 件衣物' + (missing > 0 ? ' · 缺 ' + missing + ' 件' : '');
+      info.append(name, meta);
+      card.append(info);
+      card.onclick = () => openOutfitView(outfit.id);
+      grid.append(card);
+    }
+    box.append(grid);
+  };
+
+  /* ---------------------------------- 衣物详情 -------------------------------- */
+
+  function renderItemDetail() {
+    const item = detailItemId ? itemById(detailItemId) : null;
+    const body = $('#itemDetailBody');
+    body.replaceChildren();
+    if (!item) {
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = '这件衣物已不存在。';
+      body.append(note);
+      $('#detailEdit').hidden = true;
+      return;
+    }
+    $('#detailEdit').hidden = false;
+    const main = document.createElement('div');
+    main.className = 'detail-main';
+    const pic = document.createElement('div');
+    pic.className = 'detail-picture';
+    pic.append(picture(item.photo));
+    const info = document.createElement('div');
+    info.className = 'detail-info';
+    const name = document.createElement('h3');
+    name.textContent = item.name;
+    const facts = document.createElement('p');
+    facts.className = 'detail-facts';
+    if (item.color) {
+      const colorWrap = document.createElement('span');
+      colorWrap.className = 'detail-color';
+      const dot = document.createElement('i');
+      dot.className = 'detail-dot';
+      dot.style.background = colors[item.color] || 'var(--line)';
+      dot.setAttribute('aria-hidden', 'true');
+      const sr = document.createElement('span');
+      sr.className = 'detail-color-label';
+      sr.textContent = '颜色：';
+      const colorText = document.createElement('span');
+      colorText.textContent = item.color;
+      colorWrap.append(dot, sr, colorText);
+      facts.append(colorWrap);
+      const sep = document.createElement('i');
+      sep.className = 'detail-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      facts.append(sep);
+    }
+    const category = document.createElement('span');
+    category.textContent = item.category + ' · ' + item.type;
+    facts.append(category);
+    const sep2 = document.createElement('i');
+    sep2.className = 'detail-sep';
+    sep2.setAttribute('aria-hidden', 'true');
+    facts.append(sep2);
+    const favorite = document.createElement('span');
+    favorite.className = item.favorite ? 'detail-fav is-fav' : 'detail-fav';
+    favorite.textContent = item.favorite ? '已收藏' : '未收藏';
+    facts.append(favorite);
+    info.append(name, facts);
+    main.append(pic, info);
+    body.append(main);
+
+    const section = document.createElement('section');
+    section.className = 'detail-outfits';
+    const used = [...state.outfits]
+      .filter(outfit => outfit.items.some(piece => piece.itemId === item.id))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const head = document.createElement('div');
+    head.className = 'detail-related-head';
+    const heading = document.createElement('h3');
+    heading.textContent = '相关搭配';
+    const count = document.createElement('span');
+    count.className = 'detail-related-count';
+    count.textContent = used.length + ' 套';
+    head.append(heading, count);
+    section.append(head);
+    if (!used.length) {
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = '还没有搭配使用这件衣物。';
+      section.append(note);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'outfit-mini-grid';
+      for (const outfit of used) {
+        const mini = document.createElement('button');
+        mini.type = 'button';
+        mini.className = 'outfit-mini';
+        mini.dataset.outfitId = outfit.id;
+        mini.title = '查看搭配「' + outfit.name + '」';
+        mini.append(outfitThumbnail(outfit));
+        const metaRow = document.createElement('span');
+        metaRow.className = 'outfit-mini-meta';
+        const label = document.createElement('strong');
+        label.textContent = outfit.name;
+        const arrow = document.createElement('span');
+        arrow.className = 'outfit-mini-arrow';
+        arrow.innerHTML = icon('front');
+        arrow.setAttribute('aria-hidden', 'true');
+        metaRow.append(label, arrow);
+        mini.append(metaRow);
+        mini.onclick = () => openOutfitView(outfit.id);
+        grid.append(mini);
+      }
+      section.append(grid);
+    }
+    const create = document.createElement('button');
+    create.type = 'button';
+    create.className = 'pale-btn';
+    create.innerHTML = icon('plus') + '<span>用它新建搭配</span>';
+    create.onclick = () => {
+      if (detailDialog.open) detailDialog.close();
+      window.openOutfitPicker({selected: [item.id]});
+    };
+    section.append(create);
+    body.append(section);
+  }
+
+  window.openItemDetail = value => {
+    const item = typeof value === 'string' ? itemById(value) : (value ? itemById(value.id) || value : null);
+    if (!item) {
+      toast('这件衣物已不存在');
+      return;
+    }
+    detailItemId = item.id;
+    renderItemDetail();
+    if (!detailDialog.open) detailDialog.showModal();
+  };
+
+  $('#detailEdit').onclick = () => {
+    const item = detailItemId ? itemById(detailItemId) : null;
+    if (!item) return;
+    if (detailDialog.open) detailDialog.close();
+    window.openEditor(item);
+  };
+  detailDialog.addEventListener('close', () => {
+    if (detailDialog.open) return;
+    detailItemId = null;
+  });
+
+  /* ---------------------------------- 衣物选择 -------------------------------- */
+
+  function pickerIds() {
+    return state.items
+      .filter(item => pickerState && pickerState.selected.has(item.id))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(item => item.id);
+  }
+
+  function renderPicker() {
+    const body = $('#outfitPickerBody');
+    body.replaceChildren();
+    setDialogError(pickerDialog, '');
+    const items = [...state.items].sort((a, b) => b.createdAt - a.createdAt);
+    if (!items.length) {
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = '衣橱里还没有衣物，请先添加衣物再创建搭配。';
+      body.append(note);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'pick-grid';
+      for (const item of items) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pick-item';
+        button.dataset.itemId = item.id;
+        const active = pickerState.selected.has(item.id);
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+        const pic = document.createElement('span');
+        pic.className = 'pick-pic';
+        pic.append(picture(item.photo));
+        const check = document.createElement('span');
+        check.className = 'pick-check';
+        check.innerHTML = icon('check');
+        const name = document.createElement('span');
+        name.className = 'pick-name';
+        name.textContent = item.name;
+        const meta = document.createElement('small');
+        meta.className = 'pick-meta';
+        meta.textContent = item.category + ' · ' + item.type;
+        button.append(pic, check, name, meta);
+        button.onclick = () => {
+          if (pickerState.selected.has(item.id)) pickerState.selected.delete(item.id);
+          else pickerState.selected.add(item.id);
+          const nowActive = pickerState.selected.has(item.id);
+          button.classList.toggle('active', nowActive);
+          button.setAttribute('aria-pressed', String(nowActive));
+          updatePickerFooter();
+        };
+        grid.append(button);
+      }
+      body.append(grid);
+    }
+    updatePickerFooter();
+  }
+
+  function updatePickerFooter() {
+    const count = pickerState ? pickerState.selected.size : 0;
+    $('#outfitPickCount').textContent = '已选 ' + count + ' 件';
+    $('#outfitPickNext').disabled = count === 0;
+  }
+
+  window.openOutfitPicker = options => {
+    const opts = options || {};
+    const selected = new Set(Array.isArray(opts.selected) ? opts.selected : []);
+    for (const id of [...selected]) if (!itemById(id)) selected.delete(id);
+    pickerState = {
+      selected,
+      onConfirm: typeof opts.onConfirm === 'function' ? opts.onConfirm : null,
+      onCancel: typeof opts.onCancel === 'function' ? opts.onCancel : null,
+      finished: false,
+    };
+    $('#outfitPickerTitle').textContent = opts.title || '选择衣物';
+    $('#outfitPickNext').textContent = opts.nextLabel || '下一步：排版';
+    renderPicker();
+    if (!pickerDialog.open) pickerDialog.showModal();
+  };
+
+  $('#outfitPickNext').onclick = () => {
+    if (!pickerState || !pickerState.selected.size) return;
+    const statePicker = pickerState;
+    const ids = pickerIds();
+    statePicker.finished = true;
+    pickerState = null;
+    if (pickerDialog.open) pickerDialog.close();
+    if (statePicker.onConfirm) {
+      statePicker.onConfirm(ids);
+    } else {
+      const now = Date.now();
+      openOutfitEditor({
+        id: newOutfitId(),
+        name: nextOutfitName(),
+        items: autoLayout(ids),
+        cover: { kind: 'layout' },
+        createdAt: now,
+        updatedAt: now,
+      }, true);
+    }
+  };
+  pickerDialog.addEventListener('close', () => {
+    if (!pickerState || pickerDialog.open) return;
+    const statePicker = pickerState;
+    pickerState = null;
+    if (!statePicker.finished && statePicker.onCancel) statePicker.onCancel();
+  });
+
+  /* ---------------------------------- 搭配编辑 -------------------------------- */
+
+  function applyPieceStyle(index) {
+    if (!editorState) return;
+    const piece = editorState.draft.items[index];
+    if (!piece) return;
+    const el = editorBoard.querySelector('.outfit-piece[data-index="' + index + '"]');
+    if (el) Object.assign(el.style, pieceStyle(piece));
+  }
+
+  function selectPiece(index) {
+    if (!editorState) return;
+    editorState.selectedIndex = index;
+    for (const el of editorBoard.querySelectorAll('.outfit-piece')) {
+      el.classList.toggle('selected', Number(el.dataset.index) === index);
+    }
+    renderPieceTools();
+    renderLayerList();
+  }
+
+  function renderEditorBoard() {
+    activePointers = new Map();
+    gesture = null;
+    lastTap = null;
+    if (editorState) editorState.pendingTap = null;
+    editorBoard.replaceChildren();
+    if (!editorState) return;
+    const draft = editorState.draft;
+    draft.items.forEach((piece, index) => {
+      const item = itemById(piece.itemId);
+      if (!item) return;
+      const el = createPieceElement(piece, item);
+      el.dataset.index = String(index);
+      if (editorState.selectedIndex === index) el.classList.add('selected');
+      if (pieceLocked(piece)) el.classList.add('locked');
+      if (isPieceHidden(piece)) el.classList.add('is-hidden');
+      editorBoard.append(el);
+    });
+    const missing = draft.items.filter(piece => !itemById(piece.itemId)).length;
+    const note = $('#outfitMissingNote');
+    note.hidden = !missing;
+    note.textContent = missing
+      ? '有 ' + missing + ' 件衣物已不存在，不会显示在布局中；保存修改时会自动移除这些引用，不影响其他数据。'
+      : '';
+    renderPieceTools();
+    renderLayerList();
+  }
+
+  function toolAction(action, label) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.action = action;
+    button.textContent = label;
+    button.onclick = () => {
+      if (!editorState) return;
+      lastTap = null;
+      const draft = editorState.draft;
+      const index = editorState.selectedIndex;
+      if (index === null || index < 0 || index >= draft.items.length) return;
+      const piece = draft.items[index];
+      if (!itemById(piece.itemId)) return;
+      if (action === 'scale-up') {
+        if (pieceLocked(piece)) return;
+        piece.scale = clamp(piece.scale * 1.15, 0.2, 4);
+        applyPieceStyle(index);
+        renderEditorCover();
+      } else if (action === 'scale-down') {
+        if (pieceLocked(piece)) return;
+        piece.scale = clamp(piece.scale / 1.15, 0.2, 4);
+        applyPieceStyle(index);
+        renderEditorCover();
+      } else if (action === 'rotate-left') {
+        if (pieceLocked(piece)) return;
+        piece.rotation = normalizeAngle(piece.rotation - 15);
+        applyPieceStyle(index);
+        renderEditorCover();
+      } else if (action === 'rotate-right') {
+        if (pieceLocked(piece)) return;
+        piece.rotation = normalizeAngle(piece.rotation + 15);
+        applyPieceStyle(index);
+        renderEditorCover();
+      } else if (action === 'up' || action === 'down' || action === 'front' || action === 'back') {
+        movePieceLayer(index, action);
+      } else if (action === 'lock') {
+        togglePieceLock(index);
+      } else if (action === 'hide') {
+        togglePieceHidden(index);
+      } else if (action === 'remove') {
+        editorState.hiddenIds.delete(piece.itemId);
+        draft.items.splice(index, 1);
+        editorState.selectedIndex = null;
+        renderEditorBoard();
+        renderEditorCover();
+      }
+    };
+    return button;
+  }
+
+  function movePieceLayer(index, action) {
+    if (!editorState) return;
+    const draft = editorState.draft;
+    const valid = [];
+    draft.items.forEach((piece, i) => {
+      if (itemById(piece.itemId)) valid.push(i);
+    });
+    const pos = valid.indexOf(index);
+    if (pos < 0) return;
+    const moving = draft.items[index];
+    if (action === 'up') {
+      if (pos >= valid.length - 1) return;
+      const other = valid[pos + 1];
+      draft.items[index] = draft.items[other];
+      draft.items[other] = moving;
+      editorState.selectedIndex = other;
+    } else if (action === 'down') {
+      if (pos <= 0) return;
+      const other = valid[pos - 1];
+      draft.items[index] = draft.items[other];
+      draft.items[other] = moving;
+      editorState.selectedIndex = other;
+    } else if (action === 'front') {
+      if (pos >= valid.length - 1) return;
+      draft.items.splice(index, 1);
+      draft.items.push(moving);
+      editorState.selectedIndex = draft.items.indexOf(moving);
+    } else if (action === 'back') {
+      if (pos <= 0) return;
+      draft.items.splice(index, 1);
+      draft.items.unshift(moving);
+      editorState.selectedIndex = draft.items.indexOf(moving);
+    } else {
+      return;
+    }
+    renderEditorBoard();
+    renderEditorCover();
+  }
+
+  function togglePieceLock(index) {
+    if (!editorState) return;
+    const piece = editorState.draft.items[index];
+    if (!piece || !itemById(piece.itemId)) return;
+    piece.locked = !pieceLocked(piece);
+    lastTap = null;
+    const el = editorBoard.querySelector('.outfit-piece[data-index="' + index + '"]');
+    if (el) el.classList.toggle('locked', piece.locked);
+    renderPieceTools();
+    renderLayerList();
+  }
+
+  function togglePieceHidden(index) {
+    if (!editorState) return;
+    const piece = editorState.draft.items[index];
+    if (!piece || !itemById(piece.itemId)) return;
+    if (!editorState.hiddenIds) editorState.hiddenIds = new Set();
+    if (editorState.hiddenIds.has(piece.itemId)) editorState.hiddenIds.delete(piece.itemId);
+    else editorState.hiddenIds.add(piece.itemId);
+    lastTap = null;
+    const el = editorBoard.querySelector('.outfit-piece[data-index="' + index + '"]');
+    if (el) el.classList.toggle('is-hidden', isPieceHidden(piece));
+    renderPieceTools();
+    renderLayerList();
+  }
+
+  function renderLayerList() {
+    const toggle = $('#outfitLayerToggle');
+    const list = $('#outfitLayerList');
+    if (!toggle || !list) return;
+    const toggleSummary = $('#outfitLayerSummary');
+    if (!editorState) {
+      if (toggleSummary) toggleSummary.textContent = '图层列表';
+      list.replaceChildren();
+      list.hidden = true;
+      toggle.disabled = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const draft = editorState.draft;
+    const valid = [];
+    draft.items.forEach((piece, index) => {
+      if (itemById(piece.itemId)) valid.push(index);
+    });
+    const hiddenCount = valid.filter(index => isPieceHidden(draft.items[index])).length;
+    const open = Boolean(editorState.layerPanelOpen);
+    toggle.disabled = valid.length === 0;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (toggleSummary) {
+      const compact = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 880px)').matches;
+      toggleSummary.textContent = compact
+        ? '图层 · ' + valid.length + (hiddenCount ? ' · 隐藏 ' + hiddenCount : '')
+        : '图层列表（' + valid.length + ' 件' +
+          (hiddenCount ? '，' + hiddenCount + ' 件隐藏' : '') + '）';
+    }
+    const arrow = toggle.querySelector('.layer-arrow');
+    if (arrow) arrow.textContent = open ? '收起' : '展开';
+    toggle.onclick = () => {
+      if (!editorState || !valid.length) return;
+      editorState.layerPanelOpen = !editorState.layerPanelOpen;
+      lastTap = null;
+      renderLayerList();
+    };
+    list.hidden = !open;
+    list.replaceChildren();
+    if (!open || !valid.length) return;
+    const topIndex = valid[valid.length - 1];
+    const bottomIndex = valid[0];
+    for (const index of [...valid].reverse()) {
+      const piece = draft.items[index];
+      const item = itemById(piece.itemId);
+      const row = document.createElement('div');
+      row.className = 'layer-row';
+      row.dataset.index = String(index);
+      row.dataset.itemId = piece.itemId;
+      if (index === editorState.selectedIndex) row.classList.add('selected');
+      if (pieceLocked(piece)) row.classList.add('locked');
+      if (isPieceHidden(piece)) row.classList.add('hidden-piece');
+      const select = document.createElement('button');
+      select.type = 'button';
+      select.className = 'layer-select';
+      select.title = '选中「' + item.name + '」';
+      const thumb = document.createElement('span');
+      thumb.className = 'layer-thumb';
+      thumb.append(picture(item.photo));
+      const info = document.createElement('span');
+      info.className = 'layer-info';
+      const name = document.createElement('strong');
+      name.className = 'layer-name';
+      name.textContent = item.name;
+      const badges = document.createElement('span');
+      badges.className = 'layer-badges';
+      if (valid.length > 1) {
+        if (index === topIndex) badges.append(layerBadge('顶层'));
+        if (index === bottomIndex) badges.append(layerBadge('底层'));
+      }
+      const opacity = pieceOpacity(piece);
+      if (opacity <= 0) badges.append(layerBadge('全透明', 'warn'));
+      else if (opacity < 100) badges.append(layerBadge('透明度 ' + Math.round(opacity) + '%'));
+      if (pieceLocked(piece)) badges.append(layerBadge('已锁定'));
+      if (isPieceHidden(piece)) badges.append(layerBadge('已隐藏', 'warn'));
+      info.append(name, badges);
+      select.append(thumb, info);
+      select.onclick = () => {
+        lastTap = null;
+        selectPiece(index);
+      };
+      const hidden = isPieceHidden(piece);
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.className = 'layer-action layer-eye';
+      eye.dataset.action = 'layer-hide';
+      eye.title = hidden ? '恢复显示' : '临时隐藏';
+      eye.setAttribute('aria-label', eye.title + '「' + item.name + '」');
+      eye.setAttribute('aria-pressed', String(hidden));
+      eye.innerHTML = icon(hidden ? 'eye-off' : 'eye');
+      eye.onclick = () => togglePieceHidden(index);
+      const locked = pieceLocked(piece);
+      const lock = document.createElement('button');
+      lock.type = 'button';
+      lock.className = 'layer-action layer-lock';
+      lock.dataset.action = 'layer-lock';
+      lock.title = locked ? '解锁' : '锁定';
+      lock.setAttribute('aria-label', lock.title + '「' + item.name + '」');
+      lock.setAttribute('aria-pressed', String(locked));
+      lock.innerHTML = icon(locked ? 'lock' : 'unlock');
+      lock.onclick = () => togglePieceLock(index);
+      row.append(select, eye, lock);
+      list.append(row);
+    }
+  }
+
+  function renderPieceTools() {
+    const tools = $('#outfitPieceTools');
+    tools.replaceChildren();
+    if (!editorState) return;
+    const index = editorState.selectedIndex;
+    const piece = index !== null && index >= 0 ? editorState.draft.items[index] : null;
+    const item = piece ? itemById(piece.itemId) : null;
+    if (!item) {
+      const note = document.createElement('span');
+      note.className = 'note';
+      note.textContent = editorState.draft.items.some(p => itemById(p.itemId))
+        ? '点选画布中的衣物后，可拖动或做微调'
+        : '还没有衣物，请点「重新选择衣物」添加';
+      tools.append(note);
+      return;
+    }
+    const locked = pieceLocked(piece);
+    const hidden = isPieceHidden(piece);
+    const opacity = pieceOpacity(piece);
+    const valid = [];
+    editorState.draft.items.forEach((entry, i) => {
+      if (itemById(entry.itemId)) valid.push(i);
+    });
+    const pos = valid.indexOf(index);
+    const isTop = pos === valid.length - 1;
+    const isBottom = pos === 0;
+    const opacityBox = document.createElement('div');
+    opacityBox.className = 'outfit-opacity-box';
+    const opacityLabel = document.createElement('label');
+    opacityLabel.className = 'outfit-opacity';
+    const opacityTitle = document.createElement('span');
+    opacityTitle.textContent = '不透明度';
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.id = 'outfitOpacity';
+    range.min = '0';
+    range.max = '100';
+    range.step = '1';
+    range.value = String(Math.round(opacity));
+    range.setAttribute('aria-label', '单件透明度百分比');
+    const output = document.createElement('output');
+    output.id = 'outfitOpacityValue';
+    output.textContent = Math.round(opacity) + '%';
+    range.oninput = () => {
+      if (!editorState) return;
+      lastTap = null;
+      const currentIndex = editorState.selectedIndex;
+      if (currentIndex === null || currentIndex < 0) return;
+      const current = editorState.draft.items[currentIndex];
+      if (!current || !itemById(current.itemId)) return;
+      const value = clamp(Number(range.value), 0, 100);
+      if (!Number.isFinite(value)) return;
+      current.opacity = value;
+      output.textContent = Math.round(value) + '%';
+      applyPieceStyle(currentIndex);
+      renderEditorCover();
+      renderLayerList();
+    };
+    opacityLabel.append(opacityTitle, range, output);
+    const ends = document.createElement('small');
+    ends.className = 'opacity-ends';
+    ends.textContent = '0% 完全透明（看不见） · 100% 完全可见（不透明）';
+    opacityBox.append(opacityLabel, ends);
+    tools.append(opacityBox);
+    const addTool = (action, label, disabled, title) => {
+      const button = toolAction(action, label);
+      if (disabled) button.disabled = true;
+      if (title) button.title = title;
+      tools.append(button);
+      return button;
+    };
+    const lockTip = locked ? '已锁定，解锁后可缩放或旋转' : '';
+    addTool('scale-up', '放大', locked, lockTip);
+    addTool('scale-down', '缩小', locked, lockTip);
+    addTool('rotate-left', '左转', locked, lockTip);
+    addTool('rotate-right', '右转', locked, lockTip);
+    addTool('up', '上移', pos >= valid.length - 1, '上移一层');
+    addTool('down', '下移', pos <= 0, '下移一层');
+    addTool('front', '置顶', isTop, '移到最顶层');
+    addTool('back', '置底', isBottom, '移到最底层');
+    addTool('lock', locked ? '解锁' : '锁定', false, locked ? '解锁后可拖动、缩放和旋转' : '锁定位置，防误拖动、缩放、旋转与自动排版');
+    addTool('hide', hidden ? '显示' : '隐藏', false, hidden ? '恢复在画布中显示' : '临时隐藏，仅编辑时辅助查看');
+    addTool('remove', '移除', false, '从搭配中移除该衣物');
+  }
+
+  function renderEditorCover() {
+    if (!editorState) return;
+    const draft = editorState.draft;
+    const box = $('#outfitCoverPreview');
+    box.replaceChildren();
+    const isPhoto = draft.cover && draft.cover.kind === 'photo' && draft.cover.src;
+    if (isPhoto) {
+      const img = new Image();
+      img.alt = '';
+      img.src = draft.cover.src;
+      box.append(img);
+    } else {
+      const board = buildBoardElement(draft, 'outfit-board-mini', false);
+      if (board) box.append(board);
+      else {
+        const empty = document.createElement('span');
+        empty.className = 'outfit-thumb-empty';
+        empty.textContent = '暂无衣物';
+        box.append(empty);
+      }
+    }
+    $('#outfitCoverNote').textContent = isPhoto
+      ? '封面：相册真人穿搭照（与布局分开保存）'
+      : '封面：搭配布局（默认）';
+    $('#outfitCoverReset').hidden = !isPhoto;
+    const uploadLabel = $('#outfitCoverUpload span');
+    if (uploadLabel) uploadLabel.textContent = isPhoto ? '更换相册封面' : '从相册选封面';
+  }
+
+  function openOutfitEditor(draft, isNew) {
+    const now = Date.now();
+    const copy = draft
+      ? JSON.parse(JSON.stringify(draft))
+      : { id: newOutfitId(), name: nextOutfitName(), items: [], cover: { kind: 'layout' }, createdAt: now, updatedAt: now };
+    if (!copy.id) copy.id = newOutfitId();
+    if (!copy.cover) copy.cover = { kind: 'layout' };
+    if (!Array.isArray(copy.items)) copy.items = [];
+    copy.items.forEach(piece => {
+      if (!piece || typeof piece !== 'object') return;
+      if (piece.opacity === undefined || piece.opacity === null) piece.opacity = 100;
+      if (typeof piece.locked !== 'boolean') piece.locked = false;
+    });
+    editorState = {
+      draft: copy,
+      isNew: Boolean(isNew),
+      selectedIndex: null,
+      hiddenIds: new Set(),
+      layerPanelOpen: false,
+      pendingTap: null,
+    };
+    lastTap = null;
+    $('#outfitEditorTitle').textContent = isNew ? '新建搭配' : '编辑搭配';
+    const topTitle = $('#outfitEditorTopTitle');
+    if (topTitle) topTitle.textContent = isNew ? '新建搭配' : '编辑搭配';
+    $('#outfitName').value = copy.name || '';
+    $('#outfitDelete').hidden = Boolean(isNew);
+    $('#outfitSave').disabled = false;
+    const topSave = $('#outfitSaveTop');
+    if (topSave) topSave.disabled = false;
+    editorDialog.classList.remove('cover-open');
+    setDialogError(editorDialog, '');
+    renderEditorBoard();
+    renderEditorCover();
+    if (!editorDialog.open) editorDialog.showModal();
+  }
+  window.openOutfitEditor = openOutfitEditor;
+
+  function editorItemIds() {
+    if (!editorState) return [];
+    return editorState.draft.items.map(piece => piece.itemId).filter(id => itemById(id));
+  }
+
+  $('#outfitName').addEventListener('input', () => {
+    setDialogError(editorDialog, '');
+  });
+
+  $('#outfitReselect').onclick = () => {
+    if (!editorState) return;
+    const draft = editorState.draft;
+    const isNew = editorState.isNew;
+    if (editorDialog.open) editorDialog.close();
+    window.openOutfitPicker({
+      selected: editorItemIds(),
+      title: '重新选择衣物',
+      nextLabel: '确定选择',
+      onConfirm: ids => {
+        applySelectionToDraft(draft, ids);
+        openOutfitEditor(draft, isNew);
+      },
+      onCancel: () => openOutfitEditor(draft, isNew),
+    });
+  };
+
+  $('#outfitRelayout').onclick = () => {
+    if (!editorState) return;
+    lastTap = null;
+    const ids = editorItemIds();
+    const generated = autoLayout(ids);
+    const existing = new Map();
+    for (const piece of editorState.draft.items) {
+      if (piece && itemById(piece.itemId)) existing.set(piece.itemId, piece);
+    }
+    editorState.draft.items = generated.map(entry => {
+      const old = existing.get(entry.itemId);
+      if (!old) return { ...entry };
+      if (pieceLocked(old)) return { ...old };
+      return { ...entry, opacity: pieceOpacity(old), locked: false };
+    });
+    editorState.selectedIndex = null;
+    renderEditorBoard();
+    renderEditorCover();
+  };
+
+  const reselectMobile = $('#outfitReselectMobile');
+  if (reselectMobile) reselectMobile.onclick = () => $('#outfitReselect').click();
+  const relayoutMobile = $('#outfitRelayoutMobile');
+  if (relayoutMobile) relayoutMobile.onclick = () => $('#outfitRelayout').click();
+  const coverMobile = $('#outfitCoverMobile');
+  if (coverMobile) {
+    coverMobile.onclick = () => {
+      if (!editorState) return;
+      editorDialog.classList.toggle('cover-open');
+      const row = $('#outfitCoverRow');
+      if (row && editorDialog.classList.contains('cover-open')) {
+        setTimeout(() => {
+          try {
+            row.scrollIntoView({ block: 'nearest' });
+          } catch {
+            // 忽略滚动失败。
+          }
+        }, 40);
+      }
+    };
+  }
+
+  $('#outfitCoverUpload').onclick = () => {
+    if (!editorState) return;
+    setDialogError(editorDialog, '');
+    coverFileInput.value = '';
+    coverFileInput.click();
+  };
+  $('#outfitCoverReset').onclick = () => {
+    if (!editorState) return;
+    editorState.draft.cover = { kind: 'layout' };
+    renderEditorCover();
+  };
+
+  coverFileInput.onchange = async () => {
+    const file = coverFileInput.files[0];
+    coverFileInput.value = '';
+    if (!file || !editorState) return;
+    if (!file.size || (file.type && !file.type.toLowerCase().startsWith('image/'))) {
+      setDialogError(editorDialog, '请选择有效的照片文件。');
+      return;
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      setDialogError(editorDialog, '照片文件过大，请选择 30 MB 以内的图片。');
+      return;
+    }
+    let url = '';
+    try {
+      url = URL.createObjectURL(file);
+      const dataUrl = await window.openImageCrop(url, {
+        title: '裁剪搭配封面',
+        aspect: '3 / 4',
+        outW: 360,
+        outH: 480,
+      });
+      if (dataUrl && editorState) {
+        editorState.draft.cover = { kind: 'photo', src: dataUrl };
+        renderEditorCover();
+      }
+    } catch {
+      setDialogError(editorDialog, '无法读取这张照片，请换用 JPG、PNG 或 WebP 等常见格式后重试。');
+    } finally {
+      if (url) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // 忽略释放失败。
+        }
+      }
+    }
+  };
+
+  /* ------------------------------- 画布拖拽/缩放/旋转 ------------------------------ */
+
+  function visibleCandidateIndicesAt(clientX, clientY) {
+    if (!editorState) return [];
+    const draft = editorState.draft;
+    const elements = typeof document.elementsFromPoint === 'function'
+      ? document.elementsFromPoint(clientX, clientY)
+      : [];
+    const seen = new Set();
+    const indices = [];
+    for (const el of elements) {
+      if (!el) continue;
+      const pieceEl = el.classList && el.classList.contains('outfit-piece')
+        ? el
+        : (el.closest ? el.closest('.outfit-piece') : null);
+      if (!pieceEl || !editorBoard.contains(pieceEl) || pieceEl.dataset.index === undefined) continue;
+      const index = Number(pieceEl.dataset.index);
+      if (!Number.isInteger(index) || seen.has(index)) continue;
+      const piece = draft.items[index];
+      if (!piece || !itemById(piece.itemId)) continue;
+      if (isPieceHidden(piece) || pieceOpacity(piece) <= 0) continue;
+      seen.add(index);
+      indices.push(index);
+    }
+    indices.sort((a, b) => b - a);
+    return indices;
+  }
+
+  editorBoard.addEventListener('pointerdown', event => {
+    if (!editorState) return;
+    if (activePointers.has(event.pointerId)) return;
+    const draft = editorState.draft;
+    try {
+      editorBoard.setPointerCapture(event.pointerId);
+    } catch {
+      // 忽略指针捕获失败。
+    }
+    if (activePointers.size === 0) {
+      const candidates = visibleCandidateIndicesAt(event.clientX, event.clientY);
+      const nearLastTap = Boolean(lastTap &&
+        Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) <= 14);
+      const selected = editorState.selectedIndex;
+      let activeIndex = null;
+      if (candidates.length) {
+        activeIndex = candidates.includes(selected) ? selected : candidates[0];
+        selectPiece(activeIndex);
+      } else {
+        lastTap = null;
+      }
+      activePointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+      gesture = null;
+      editorState.pendingTap = candidates.length ? {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        candidates,
+        nearLastTap,
+        moved: false,
+        multi: false,
+      } : null;
+      if (activeIndex !== null && !pieceLocked(draft.items[activeIndex])) {
+        const piece = draft.items[activeIndex];
+        gesture = {
+          type: 'drag',
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          origX: piece.x,
+          origY: piece.y,
+          index: activeIndex,
+          rect: editorBoard.getBoundingClientRect(),
+        };
+      }
+    } else {
+      lastTap = null;
+      editorState.pendingTap = null;
+      activePointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+      if (activePointers.size === 2) {
+        const index = editorState.selectedIndex;
+        const piece = index !== null && index >= 0 ? draft.items[index] : null;
+        const points = [...activePointers.values()];
+        if (piece && itemById(piece.itemId) && !pieceLocked(piece) &&
+            !isPieceHidden(piece) && pieceOpacity(piece) > 0) {
+          const dx = points[1].x - points[0].x;
+          const dy = points[1].y - points[0].y;
+          gesture = {
+            type: 'pinch',
+            pointerIds: [...activePointers.keys()],
+            startDist: Math.max(1, Math.hypot(dx, dy)),
+            startAngle: Math.atan2(dy, dx),
+            origScale: piece.scale,
+            origRotation: piece.rotation,
+            index,
+          };
+        } else {
+          gesture = null;
+        }
+      }
+    }
+    event.preventDefault();
+  });
+
+  editorBoard.addEventListener('pointermove', event => {
+    if (!editorState || !activePointers.has(event.pointerId)) return;
+    activePointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+    const draft = editorState.draft;
+    const pending = editorState.pendingTap;
+    if (pending && pending.pointerId === event.pointerId && !pending.multi &&
+        Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY) > 4) {
+      pending.moved = true;
+      lastTap = null;
+    }
+    if (gesture && gesture.type === 'drag' && gesture.pointerId === event.pointerId) {
+      const piece = draft.items[gesture.index];
+      if (!piece || pieceLocked(piece)) return;
+      piece.x = clamp(gesture.origX + ((event.clientX - gesture.startX) / gesture.rect.width) * 100, 0, 100);
+      piece.y = clamp(gesture.origY + ((event.clientY - gesture.startY) / gesture.rect.height) * 100, 0, 100);
+      applyPieceStyle(gesture.index);
+      event.preventDefault();
+    } else if (gesture && gesture.type === 'pinch') {
+      const first = activePointers.get(gesture.pointerIds[0]);
+      const second = activePointers.get(gesture.pointerIds[1]);
+      const piece = draft.items[gesture.index];
+      if (!first || !second || !piece || pieceLocked(piece)) return;
+      const dx = second.x - first.x;
+      const dy = second.y - first.y;
+      const distance = Math.max(1, Math.hypot(dx, dy));
+      const angle = Math.atan2(dy, dx);
+      piece.scale = clamp(gesture.origScale * (distance / gesture.startDist), 0.2, 4);
+      piece.rotation = normalizeAngle(gesture.origRotation + ((angle - gesture.startAngle) * 180) / Math.PI);
+      applyPieceStyle(gesture.index);
+      event.preventDefault();
+    }
+  });
+
+  function endPointer(event) {
+    if (!activePointers.has(event.pointerId)) return;
+    const pending = editorState ? editorState.pendingTap : null;
+    const hadGesture = Boolean(gesture);
+    activePointers.delete(event.pointerId);
+    if (gesture && gesture.type === 'drag' && gesture.pointerId === event.pointerId) {
+      gesture = null;
+    } else if (gesture && gesture.type === 'pinch' && activePointers.size < 2) {
+      gesture = null;
+    }
+    try {
+      if (editorBoard.hasPointerCapture && editorBoard.hasPointerCapture(event.pointerId)) {
+        editorBoard.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // 忽略释放失败。
+    }
+    if (editorState && pending && pending.pointerId === event.pointerId) {
+      if (event.type === 'pointerup' && !pending.multi && activePointers.size === 0) {
+        editorState.pendingTap = null;
+        const distance = Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY);
+        if (!pending.moved && distance <= 4 && pending.candidates.length) {
+          const selected = editorState.selectedIndex;
+          const candidates = pending.candidates;
+          let nextIndex = selected;
+          if (pending.nearLastTap && candidates.includes(selected)) {
+            const pos = candidates.indexOf(selected);
+            nextIndex = candidates[(pos + 1) % candidates.length];
+          } else if (!candidates.includes(selected)) {
+            nextIndex = candidates[0];
+          }
+          if (nextIndex !== selected) selectPiece(nextIndex);
+          lastTap = { x: event.clientX, y: event.clientY };
+        } else {
+          lastTap = null;
+        }
+      } else if (event.type === 'pointercancel' || pending.multi) {
+        editorState.pendingTap = null;
+        lastTap = null;
+      }
+    }
+    if (hadGesture && !gesture) renderEditorCover();
+  }
+  editorBoard.addEventListener('pointerup', endPointer);
+  editorBoard.addEventListener('pointercancel', endPointer);
+
+  /* ---------------------------------- 保存/删除 ------------------------------- */
+
+  async function saveOutfitFromEditor() {
+    if (savingOutfit || !editorState) return;
+    const draft = editorState.draft;
+    const name = $('#outfitName').value.trim();
+    if (!name) {
+      setDialogError(editorDialog, '请输入搭配名称。');
+      $('#outfitName').focus();
+      return;
+    }
+    if (name.length > 30) {
+      setDialogError(editorDialog, '搭配名称不能超过 30 个字。');
+      return;
+    }
+    const items = draft.items
+      .filter(piece => itemById(piece.itemId))
+      .map(piece => ({
+        itemId: piece.itemId,
+        x: piece.x,
+        y: piece.y,
+        scale: piece.scale,
+        rotation: piece.rotation,
+        opacity: pieceOpacity(piece),
+        locked: pieceLocked(piece),
+      }));
+    if (!items.length && draft.cover.kind !== 'photo') {
+      setDialogError(editorDialog, '请至少保留一件衣物，或从相册选一张搭配封面。');
+      return;
+    }
+    setDialogError(editorDialog, '');
+    savingOutfit = true;
+    $('#outfitSave').disabled = true;
+    const topSave = $('#outfitSaveTop');
+    if (topSave) topSave.disabled = true;
+    try {
+      const saved = await store.saveOutfit({
+        id: draft.id,
+        name,
+        items,
+        cover: draft.cover,
+        createdAt: draft.createdAt,
+        updatedAt: Date.now(),
+      });
+      if (editorDialog.open) editorDialog.close();
+      editorState = null;
+      await refresh();
+      reset(PAGE_OUTFITS);
+      render();
+      toast('搭配已保存');
+      openOutfitView(saved.id);
+    } catch (error) {
+      setDialogError(editorDialog, error && error.message ? error.message : '保存搭配失败，请重试。');
+    } finally {
+      savingOutfit = false;
+      $('#outfitSave').disabled = false;
+      const topSaveButton = $('#outfitSaveTop');
+      if (topSaveButton) topSaveButton.disabled = false;
+    }
+  }
+  $('#outfitSave').onclick = () => saveOutfitFromEditor();
+  const outfitSaveTop = $('#outfitSaveTop');
+  if (outfitSaveTop) outfitSaveTop.onclick = () => saveOutfitFromEditor();
+  editorDialog.addEventListener('close', () => {
+    activePointers = new Map();
+    gesture = null;
+    lastTap = null;
+    if (editorState) editorState.pendingTap = null;
+  });
+
+  async function deleteOutfitFlow(outfit, fromEditor) {
+    const ok = await window.askConfirm('删除搭配？',
+      '将删除搭配「' + outfit.name + '」。搭配里的衣物不会被删除，仍可在衣橱中查看和使用。',
+      '删除', true);
+    if (!ok) return;
+    try {
+      await store.removeOutfit(outfit.id);
+    } catch (error) {
+      const dialog = fromEditor ? editorDialog : viewDialog;
+      setDialogError(dialog, error && error.message ? error.message : '删除搭配失败，请重试。');
+      return;
+    }
+    if (fromEditor) {
+      if (editorDialog.open) editorDialog.close();
+      editorState = null;
+    } else if (viewDialog.open) {
+      viewDialog.close();
+    }
+    await refresh();
+    toast('搭配已删除');
+    if (detailDialog.open && detailItemId) renderItemDetail();
+    render();
+  }
+
+  $('#outfitDelete').onclick = () => {
+    if (!editorState) return;
+    deleteOutfitFlow(editorState.draft, true);
+  };
+  editorDialog.querySelectorAll('[data-close]').forEach(button => {
+    button.onclick = () => editorDialog.close();
+  });
+
+  /* ---------------------------------- 搭配查看 -------------------------------- */
+
+  function renderOutfitView(outfit) {
+    const body = $('#outfitViewBody');
+    body.replaceChildren();
+    setDialogError(viewDialog, '');
+    $('#outfitViewTitle').textContent = outfit.name;
+    const hasPhotoCover = outfit.cover && outfit.cover.kind === 'photo' && outfit.cover.src;
+    if (hasPhotoCover) {
+      const cover = document.createElement('div');
+      cover.className = 'outfit-view-cover';
+      const img = new Image();
+      img.alt = '';
+      img.src = outfit.cover.src;
+      cover.append(img);
+      body.append(cover);
+    }
+    const available = outfit.items.filter(piece => itemById(piece.itemId));
+    const missing = outfit.items.length - available.length;
+    if (available.length) {
+      const title = document.createElement('h3');
+      title.textContent = '搭配布局';
+      const board = buildBoardElement(outfit, 'outfit-board-full', false);
+      body.append(title, board);
+    } else {
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = hasPhotoCover ? '这套搭配没有关联的衣物，仅使用相册封面。' : '这套搭配里的衣物都已不存在。';
+      body.append(note);
+    }
+    if (missing > 0) {
+      const warn = document.createElement('p');
+      warn.className = 'note warn';
+      warn.textContent = '有 ' + missing + ' 件衣物已不存在，已在上方布局中忽略；其余衣物与搭配记录不受影响。';
+      body.append(warn);
+    }
+    if (available.length) {
+      const title = document.createElement('h3');
+      title.textContent = '搭配单品（' + available.length + ' 件）';
+      const grid = document.createElement('div');
+      grid.className = 'outfit-item-list';
+      for (const piece of outfit.items) {
+        const item = itemById(piece.itemId);
+        if (!item) continue;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'outfit-item-chip';
+        chip.dataset.itemId = item.id;
+        const pic = document.createElement('span');
+        pic.className = 'pick-pic';
+        pic.append(picture(item.photo));
+        const name = document.createElement('span');
+        name.className = 'pick-name';
+        name.textContent = item.name;
+        const meta = document.createElement('small');
+        meta.className = 'pick-meta';
+        meta.textContent = item.category + ' · ' + item.type;
+        chip.append(pic, name, meta);
+        chip.onclick = () => {
+          if (viewDialog.open) viewDialog.close();
+          window.openItemDetail(item.id);
+        };
+        grid.append(chip);
+      }
+      body.append(title, grid);
+    }
+  }
+
+  function openOutfitView(id) {
+    const outfit = outfitById(id);
+    if (!outfit) {
+      toast('这套搭配已不存在');
+      if (detailDialog.open && detailItemId) renderItemDetail();
+      return;
+    }
+    viewOutfitId = outfit.id;
+    renderOutfitView(outfit);
+    if (!viewDialog.open) viewDialog.showModal();
+  }
+  window.openOutfitView = openOutfitView;
+
+  viewDialog.querySelectorAll('[data-close]').forEach(button => {
+    button.onclick = () => viewDialog.close();
+  });
+  viewDialog.addEventListener('close', () => {
+    if (viewDialog.open) return;
+    viewOutfitId = null;
+    if (detailDialog.open && detailItemId) renderItemDetail();
+  });
+
+  $('#outfitViewEdit').onclick = () => {
+    const outfit = viewOutfitId ? outfitById(viewOutfitId) : null;
+    if (!outfit) return;
+    if (viewDialog.open) viewDialog.close();
+    if (detailDialog.open) detailDialog.close();
+    openOutfitEditor(JSON.parse(JSON.stringify(outfit)), false);
+  };
+  $('#outfitViewDelete').onclick = () => {
+    const outfit = viewOutfitId ? outfitById(viewOutfitId) : null;
+    if (!outfit) return;
+    deleteOutfitFlow(outfit, false);
+  };
+
+  /* -------------------------------- 对话框通用关闭 ------------------------------- */
+
+  for (const dialog of [detailDialog, pickerDialog, editorDialog, viewDialog]) {
+    dialog.querySelectorAll('[data-close]').forEach(button => {
+      if (!button.onclick) button.onclick = () => dialog.close();
+    });
+  }
+})();
