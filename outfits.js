@@ -61,10 +61,16 @@
   }
 
   function pieceImage(piece, item) {
-    if (isImagePiece(piece)) return piece.image || '';
+    if (isImagePiece(piece)) {
+      if (piece.cutoutTrimmed === true && typeof piece.cutoutTrim === 'string' && piece.cutoutTrim) return piece.cutoutTrim;
+      return piece.image || '';
+    }
+    if (piece && piece.cutoutTrimmed === true && typeof piece.cutoutTrim === 'string' && piece.cutoutTrim) return piece.cutoutTrim;
     if (piece && typeof piece.cutout === 'string' && piece.cutout) return piece.cutout;
     if (!item) return '';
-    return store.itemImage ? store.itemImage(item) : (item.cutout || item.photo || '');
+    if (item.cutoutTrimmed === true && typeof item.cutoutTrim === 'string' && item.cutoutTrim) return item.cutoutTrim;
+    if (typeof item.cutout === 'string' && item.cutout) return item.cutout;
+    return store.itemImage ? store.itemImage(item) : (item.photo || '');
   }
 
   function piecePhoto(piece, item) {
@@ -507,24 +513,28 @@
     box.append(groupBar);
     revealActiveGroupChip(groupBar);
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => revealActiveGroupChip(groupBar));
-    const list = [...outfits].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+    const list = [...outfits];
+    const hasActiveFilter = Boolean(state.query || state.outfitGroup || (state.subIds && state.subIds.length) || (state.colors && state.colors.length) || (state.filterCounts && state.filterCounts.length));
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'outfits-empty';
       empty.innerHTML = icon('hanger');
       const title = document.createElement('h2');
-      title.textContent = (state.query || state.outfitGroup) ? '没有符合条件的搭配' : '还没有搭配';
+      title.textContent = hasActiveFilter ? '没有符合条件的搭配' : '还没有搭配';
       const tip = document.createElement('p');
       tip.className = 'note';
-      tip.textContent = (state.query || state.outfitGroup) ? '换个关键词/分组试试，或新建一套搭配。' : '从衣橱里选几件衣物，自动排版成一套搭配，还能用相册真人穿搭照当封面。';
+      tip.textContent = hasActiveFilter ? '换个关键词或筛选条件试试，或新建一套搭配。' : '从衣橱里选几件衣物，自动排版成一套搭配，还能用相册真人穿搭照当封面。';
       const action = document.createElement('button');
       action.type = 'button';
       action.className = 'primary';
-      action.textContent = (state.query || state.outfitGroup) ? '清除筛选' : '新建搭配';
+      action.textContent = hasActiveFilter ? '清除筛选' : '新建搭配';
       action.onclick = () => {
-        if (state.query || state.outfitGroup) {
+        if (hasActiveFilter) {
           state.query = '';
           state.outfitGroup = '';
+          state.subIds = [];
+          state.colors = [];
+          state.filterCounts = [];
           $('#query').value = '';
           render();
         } else {
@@ -536,7 +546,7 @@
       return;
     }
     const grid = document.createElement('div');
-    grid.className = 'outfit-grid';
+    grid.className = 'outfit-grid outfit-view-' + (state.outfitView || 'grid3');
     for (const outfit of list) {
       const card = document.createElement('button');
       card.type = 'button';
@@ -684,7 +694,7 @@
     main.className = 'detail-main';
     const pic = document.createElement('div');
     pic.className = 'detail-picture';
-    pic.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
+    pic.append(picture(window.itemDisplaySrc ? window.itemDisplaySrc(item) : (store.itemImage ? store.itemImage(item) : item.photo)));
     const info = document.createElement('div');
     info.className = 'detail-info';
     const name = document.createElement('h3');
@@ -806,10 +816,6 @@
 
   /* ---------------------------------- 衣物选择 -------------------------------- */
 
-  function pickerCategories() {
-    return typeof categoryTree !== 'undefined' && Array.isArray(categoryTree) ? categoryTree : [];
-  }
-
   function ensurePickerFilters() {
     if (!pickerDialog) return null;
     let wrap = pickerDialog.querySelector('#outfitPickerFilters');
@@ -819,12 +825,12 @@
     wrap.id = 'outfitPickerFilters';
     wrap.className = 'picker-filters';
     wrap.innerHTML = `
-      <label class="picker-filter"><span>大类</span><select id="outfitPickCategory" aria-label="按大类筛选衣物"></select></label>
-      <label class="picker-filter"><span>小类</span><select id="outfitPickType" aria-label="按小类筛选衣物"></select></label>
       <div class="picker-search-row">
         <label class="picker-filter-search"><span class="sr-only">搜索衣物</span><input id="outfitPickSearch" type="search" placeholder="搜索衣物名称、分类、颜色…" aria-label="搜索衣物" autocomplete="off" spellcheck="false"></label>
-        <button type="button" id="outfitPickClear" class="picker-filter-clear" hidden>清除筛选</button>
-      </div>`;
+        <button type="button" id="outfitPickFilterBtn" class="picker-filter-clear">筛选</button>
+        <button type="button" id="outfitPickClear" class="picker-filter-clear" hidden>清空</button>
+      </div>
+      <div id="outfitPickTags" class="applied picker-tags" hidden></div>`;
     const info = document.createElement('p');
     info.id = 'outfitPickFilterInfo';
     info.className = 'note picker-filter-info';
@@ -835,37 +841,30 @@
       if (head && head.parentNode) head.after(wrap, info);
       else pickerDialog.prepend(wrap, info);
     }
-    wrap.querySelector('#outfitPickCategory').onchange = event => {
-      if (!pickerState) return;
-      pickerState.category = event.target.value || '';
-      pickerState.sub = '';
-      pickerState.subTop = '';
-      renderPicker();
-    };
-    wrap.querySelector('#outfitPickType').onchange = event => {
-      if (!pickerState) return;
-      const raw = event.target.value || '';
-      if (!raw) {
-        pickerState.sub = '';
-        pickerState.subTop = '';
-      } else {
-        const cut = raw.indexOf('\u0001');
-        pickerState.subTop = cut >= 0 ? raw.slice(0, cut) : '';
-        pickerState.sub = cut >= 0 ? raw.slice(cut + 1) : raw;
-      }
-      renderPicker();
-    };
     const search = wrap.querySelector('#outfitPickSearch');
     search.oninput = event => {
       if (!pickerState) return;
       pickerState.query = event.target.value || '';
       renderPicker();
     };
+    wrap.querySelector('#outfitPickFilterBtn').onclick = () => {
+      if (!pickerState || typeof window.openYixuFilter !== 'function') return;
+      window.openYixuFilter({
+        mode: 'picker',
+        filter: pickerState.filter,
+        title: '筛选选衣',
+        unit: '件',
+        countFn: draft => state.items.filter(item => pickerMatch(item, draft)).length,
+        onApply: draft => {
+          if (!pickerState) return;
+          pickerState.filter = draft;
+          renderPicker();
+        },
+      });
+    };
     wrap.querySelector('#outfitPickClear').onclick = () => {
       if (!pickerState) return;
-      pickerState.category = '';
-      pickerState.sub = '';
-      pickerState.subTop = '';
+      pickerState.filter = { subIds: [], colors: [], size: '', filterCounts: [] };
       pickerState.query = '';
       renderPicker();
     };
@@ -874,9 +873,7 @@
 
   function clearPickerFilters() {
     if (!pickerState) return;
-    pickerState.category = '';
-    pickerState.sub = '';
-    pickerState.subTop = '';
+    pickerState.filter = { subIds: [], colors: [], size: '', filterCounts: [] };
     pickerState.query = '';
     renderPicker();
   }
@@ -884,50 +881,14 @@
   function fillPickerFilters(items, shown) {
     const wrap = ensurePickerFilters();
     if (!wrap || !pickerState) return;
-    const cats = pickerCategories();
-    const categorySelect = wrap.querySelector('#outfitPickCategory');
-    const typeSelect = wrap.querySelector('#outfitPickType');
     const search = wrap.querySelector('#outfitPickSearch');
     const clearButton = wrap.querySelector('#outfitPickClear');
     const info = pickerDialog.querySelector('#outfitPickFilterInfo');
-    const topNames = cats.map(top => top && top.name).filter(Boolean);
-    if (pickerState.category && !topNames.includes(pickerState.category)) {
-      pickerState.category = '';
-      pickerState.sub = '';
-      pickerState.subTop = '';
-    }
-    categorySelect.replaceChildren(new Option('全部大类', ''));
-    for (const top of cats) if (top && top.name) categorySelect.add(new Option(top.name, top.name));
-    categorySelect.value = pickerState.category || '';
-    typeSelect.replaceChildren(new Option('全部小类', ''));
-    const currentTop = cats.find(top => top && top.name === pickerState.category);
-    const addChildOptions = (parent, top) => {
-      for (const child of (top.children || [])) {
-        if (!child || !child.name) continue;
-        parent.append(new Option(child.name, top.name + '\u0001' + child.name));
-      }
-    };
-    if (currentTop) {
-      addChildOptions(typeSelect, currentTop);
-    } else {
-      for (const top of cats) {
-        if (!top || !(top.children || []).length) continue;
-        const group = document.createElement('optgroup');
-        group.label = top.name;
-        addChildOptions(group, top);
-        typeSelect.append(group);
-      }
-    }
-    const wantedSub = pickerState.sub
-      ? (pickerState.subTop || pickerState.category || '') + '\u0001' + pickerState.sub
-      : '';
-    if (wantedSub && ![...typeSelect.options].some(option => option.value === wantedSub)) {
-      pickerState.sub = '';
-      pickerState.subTop = '';
-    }
-    typeSelect.value = pickerState.sub ? wantedSub : '';
     if (search.value !== (pickerState.query || '')) search.value = pickerState.query || '';
-    const filterActive = Boolean(pickerState.category || pickerState.sub || (pickerState.query || '').trim());
+    const filter = pickerState.filter || { subIds: [], colors: [], size: '', filterCounts: [] };
+    const tagsBox = wrap.querySelector('#outfitPickTags');
+    if (tagsBox) window.renderYixuFilterTags(tagsBox, 'picker', filter, () => renderPicker(), () => { pickerState.query = ''; renderPicker(); });
+    const filterActive = Boolean(filter.subIds.length || filter.colors.length || (pickerState.query || '').trim());
     clearButton.hidden = !filterActive;
     if (info) {
       info.textContent = filterActive
@@ -936,14 +897,14 @@
     }
   }
 
-  function pickerMatch(item) {
+  function pickerMatch(item, filter) {
     if (!pickerState) return false;
-    if (pickerState.category && item.category !== pickerState.category) return false;
-    if (pickerState.sub) {
-      const parent = pickerState.subTop || pickerState.category;
-      if (item.type !== pickerState.sub) return false;
-      if (parent && item.category !== parent) return false;
+    const f = filter || pickerState.filter || { subIds: [], colors: [] };
+    if (f.subIds && f.subIds.length) {
+      const sid = typeof itemSubId === 'function' ? itemSubId(item) : '';
+      if (!sid || !f.subIds.includes(sid)) return false;
     }
+    if (f.colors && f.colors.length && !f.colors.includes(item.color)) return false;
     const query = (pickerState.query || '').trim().toLowerCase();
     if (query) {
       const haystack = [item.name, item.category, item.type, item.color, item.note || '', item.careNote || '']
@@ -965,7 +926,7 @@
     body.replaceChildren();
     setDialogError(pickerDialog, '');
     const items = [...state.items].sort((a, b) => b.createdAt - a.createdAt);
-    const filtered = items.filter(pickerMatch);
+    const filtered = items.filter(item => pickerMatch(item, pickerState.filter));
     fillPickerFilters(items, filtered.length);
     if (!items.length) {
       const note = document.createElement('p');
@@ -999,7 +960,7 @@
         button.setAttribute('aria-pressed', String(active));
         const pic = document.createElement('span');
         pic.className = 'pick-pic';
-        pic.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
+        pic.append(picture(window.itemDisplaySrc ? window.itemDisplaySrc(item) : (store.itemImage ? store.itemImage(item) : item.photo)));
         const check = document.createElement('span');
         check.className = 'pick-check';
         check.innerHTML = icon('check');
@@ -1073,9 +1034,7 @@
     for (const id of [...selected]) if (!itemById(id)) selected.delete(id);
     pickerState = {
       selected,
-      category: '',
-      sub: '',
-      subTop: '',
+      filter: { subIds: [], colors: [], size: '', filterCounts: [] },
       query: '',
       onConfirm: typeof opts.onConfirm === 'function' ? opts.onConfirm : null,
       onCancel: typeof opts.onCancel === 'function' ? opts.onCancel : null,
@@ -1393,7 +1352,8 @@
   function ensureImageLayerTools() {
     if (imageLayerTools) return;
     const body = $('#outfitEditorBody');
-    const anchor = $('#outfitBoardWrap');
+    const toolsPane = body ? body.querySelector('.editor-tools-pane') : null;
+    const anchor = toolsPane || $('#outfitBoardWrap');
     if (!body || !anchor) return;
     const wrap = document.createElement('div');
     wrap.id = 'outfitImageTools';
@@ -1412,7 +1372,8 @@
     tip.className = 'note outfit-image-tip';
     tip.textContent = '图片默认仅存入当前搭配；需要衣橱管理时可选中图片点「存入衣橱」。';
     wrap.append(add, tip);
-    anchor.before(wrap);
+    if (toolsPane) anchor.appendChild(wrap);
+    else anchor.before(wrap);
     const mobileBar = $('.outfit-mobile-tools');
     if (mobileBar && !$('#outfitAddImageMobile')) {
       const mobileAdd = document.createElement('button');
@@ -1493,16 +1454,21 @@
     const linked = !isImagePiece(piece);
     const originalPhoto = piecePhoto(piece, item);
     let initialCutout = '';
+    let initialTrimmed = false;
     if (isImagePiece(piece)) {
       if (piece.image && piece.photo && piece.image.startsWith('data:image/png;base64,') && piece.image !== piece.photo) {
         initialCutout = piece.image;
+        initialTrimmed = Boolean(piece.cutoutTrimmed === true && piece.cutoutTrim);
       }
     } else {
       initialCutout = piece.cutout || (item && item.cutout) || '';
+      if (piece.cutoutTrimmed === true && piece.cutoutTrim) initialTrimmed = true;
+      else if (!piece.cutout && item && item.cutout && item.cutoutTrimmed === true && item.cutoutTrim) initialTrimmed = true;
     }
     window.YixuCutout.edit({
       getPhoto: () => originalPhoto,
       getCutout: () => initialCutout,
+      getTrimState: () => ({ trimmed: initialTrimmed }),
       setCutout: async (value, meta) => {
         if (!editorState) return;
         const draft = editorState.draft;
@@ -1510,28 +1476,65 @@
         if (idx < 0) idx = index;
         const live = draft.items[idx];
         if (!live) return;
+        const trimOn = Boolean(value && meta && meta.trimmed && meta.trimUrl);
+        const trimUrl = trimOn ? meta.trimUrl : '';
         if (isImagePiece(live)) {
           live.image = value || live.photo || live.image;
+          if (trimOn) {
+            live.cutoutTrim = trimUrl;
+            live.cutoutTrimmed = true;
+          } else {
+            delete live.cutoutTrim;
+            delete live.cutoutTrimmed;
+          }
           renderEditorBoard();
           renderEditorCover();
           if (editorState) selectPiece(idx);
-          toast('抠图已应用到当前搭配');
+          toast(trimOn ? '抠图已应用并裁掉留白（当前搭配）' : '抠图已应用到当前搭配');
           return;
         }
         const previous = live.cutout;
+        const previousTrim = live.cutoutTrim;
+        const previousTrimmed = live.cutoutTrimmed;
         live.cutout = value || '';
+        if (trimOn) {
+          live.cutoutTrim = trimUrl;
+          live.cutoutTrimmed = true;
+        } else {
+          delete live.cutoutTrim;
+          delete live.cutoutTrimmed;
+        }
         if (meta && meta.sync) {
           try {
-            await store.save({ ...item, cutout: value || '' });
+            const nextItem = { ...item, cutout: value || '' };
+            if (trimOn) {
+              nextItem.cutoutTrim = trimUrl;
+              nextItem.cutoutTrimmed = true;
+            } else {
+              delete nextItem.cutoutTrim;
+              delete nextItem.cutoutTrimmed;
+            }
+            await store.save(nextItem);
             await refresh();
             const again = editorState && editorState.draft.items[idx];
-            if (again && !isImagePiece(again)) delete again.cutout;
+            if (again && !isImagePiece(again)) {
+              delete again.cutout;
+              delete again.cutoutTrim;
+              delete again.cutoutTrimmed;
+            }
             renderEditorBoard();
             renderEditorCover();
             if (editorState) selectPiece(idx);
-            toast('抠图已应用到当前搭配，并同步到衣橱');
+            toast(trimOn ? '抠图已应用并裁掉留白，并同步到衣橱' : '抠图已应用到当前搭配，并同步到衣橱');
           } catch (error) {
             live.cutout = value || previous || '';
+            if (previousTrimmed) {
+              live.cutoutTrim = previousTrim;
+              live.cutoutTrimmed = true;
+            } else {
+              delete live.cutoutTrim;
+              delete live.cutoutTrimmed;
+            }
             renderEditorBoard();
             renderEditorCover();
             if (editorState) selectPiece(idx);
@@ -1543,10 +1546,10 @@
         renderEditorBoard();
         renderEditorCover();
         if (editorState) selectPiece(idx);
-        toast('抠图已应用到当前搭配（衣橱原件未改）');
+        toast(trimOn ? '抠图已应用并裁掉留白（当前搭配，衣橱原件未改）' : '抠图已应用到当前搭配（衣橱原件未改）');
       },
       allowSync: linked,
-      syncLabel: '同时同步到衣橱中的这件衣物（默认仅当前搭配生效）',
+      syncLabel: '点应用即同步到衣橱，取消搭配不会撤销同步',
     });
   }
 
@@ -1689,6 +1692,10 @@
         favorite: false, createdAt: Date.now(),
       };
       if (cutout) item.cutout = cutout;
+      if (cutout && piece.cutoutTrimmed === true && typeof piece.cutoutTrim === 'string' && piece.cutoutTrim) {
+        item.cutoutTrim = piece.cutoutTrim;
+        item.cutoutTrimmed = true;
+      }
       const itemId = item.id;
       await store.save(item);
       await refresh();
@@ -1809,8 +1816,12 @@
           if (!live) return;
           if (isImagePiece(live)) {
             if (live.photo) live.image = live.photo;
+            delete live.cutoutTrim;
+            delete live.cutoutTrimmed;
           } else {
             delete live.cutout;
+            delete live.cutoutTrim;
+            delete live.cutoutTrimmed;
           }
           renderEditorBoard();
           renderEditorCover();
@@ -1886,6 +1897,62 @@
     if (uploadLabel) uploadLabel.textContent = isPhoto ? '更换相册封面' : '从相册选封面';
   }
 
+  let outfitShell = null;
+  let outfitBoardFitRaf = 0;
+  function fitEditorBoard() {
+    if (!editorDialog || !editorDialog.open || !editorBoard) return;
+    const wrap = $('#outfitBoardWrap');
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    const availW = Math.max(60, rect.width - 4);
+    const availH = Math.max(60, rect.height - 4);
+    let h = Math.min(availH, availW * 4 / 3);
+    let w = h * 3 / 4;
+    if (w > availW) { w = availW; h = w * 4 / 3; }
+    w = Math.floor(w); h = Math.floor(h);
+    if (w < 40 || h < 40) return;
+    editorBoard.style.width = w + 'px';
+    editorBoard.style.height = h + 'px';
+  }
+  function scheduleFitEditorBoard() {
+    if (outfitBoardFitRaf) cancelAnimationFrame(outfitBoardFitRaf);
+    outfitBoardFitRaf = requestAnimationFrame(() => {
+      outfitBoardFitRaf = 0;
+      fitEditorBoard();
+    });
+  }
+  function ensureOutfitShell() {
+    if (outfitShell) return outfitShell;
+    if (!window.YixuEditorShell || !editorDialog) return null;
+    const body = $('#outfitEditorBody');
+    const boardWrap = $('#outfitBoardWrap');
+    const pieceTools = $('#outfitPieceTools');
+    const missing = $('#outfitMissingNote');
+    const hint = editorDialog.querySelector('.outfit-hint');
+    const nameLabel = editorDialog.querySelector('.outfit-name-label');
+    const noteField = editorDialog.querySelector('.outfit-note-field');
+    const coverRow = editorDialog.querySelector('.outfit-cover-row');
+    const layerPanel = $('#outfitLayerPanel');
+    const reselect = $('#outfitReselect');
+    const extraTools = reselect ? reselect.parentElement : editorDialog.querySelector('.outfit-extra-tools');
+    if (!body || !boardWrap) return null;
+    outfitShell = window.YixuEditorShell.init(editorDialog, {
+      container: body,
+      canvasNodes: [missing, boardWrap, pieceTools],
+      toolsNodes: [nameLabel, noteField, coverRow, hint, layerPanel, extraTools].filter(Boolean),
+      ratio: 56,
+      onLayout: () => scheduleFitEditorBoard(),
+      onFullscreen: (on, refs) => {
+        if (extraTools) {
+          if (on) refs.canvasPane.appendChild(extraTools);
+          else refs.toolsPane.appendChild(extraTools);
+        }
+        scheduleFitEditorBoard();
+      },
+    });
+    return outfitShell;
+  }
+
   function openOutfitEditor(draft, isNew) {
     const now = Date.now();
     const copy = draft
@@ -1895,6 +1962,7 @@
     if (!copy.cover) copy.cover = { kind: 'layout' };
     if (!Array.isArray(copy.items)) copy.items = [];
     if (!Array.isArray(copy.groupIds)) copy.groupIds = [];
+    if (typeof copy.note !== 'string') copy.note = '';
     copy.items.forEach(piece => {
       if (!piece || typeof piece !== 'object') return;
       if (piece.opacity === undefined || piece.opacity === null) piece.opacity = 100;
@@ -1913,19 +1981,51 @@
     const topTitle = $('#outfitEditorTopTitle');
     if (topTitle) topTitle.textContent = isNew ? '新建搭配' : '编辑搭配';
     $('#outfitName').value = copy.name || '';
+    ensureOutfitNoteField();
+    const noteField = $('#outfitNote');
+    if (noteField) noteField.value = copy.note || '';
+    const noteCount = $('#outfitNoteCount');
+    if (noteCount) noteCount.textContent = String((copy.note || '').length);
     $('#outfitDelete').hidden = Boolean(isNew);
     $('#outfitSave').disabled = false;
     const topSave = $('#outfitSaveTop');
     if (topSave) topSave.disabled = false;
     editorDialog.classList.remove('cover-open');
     setDialogError(editorDialog, '');
+    ensureOutfitShell();
     ensureImageLayerTools();
     renderEditorBoard();
     renderEditorCover();
     renderEditorGroupSelector();
     if (!editorDialog.open) editorDialog.showModal();
+    if (outfitShell) {
+      outfitShell.toolsPane.scrollTop = 0;
+      outfitShell.layout('open');
+    }
+    scheduleFitEditorBoard();
+    setTimeout(scheduleFitEditorBoard, 120);
   }
   window.openOutfitEditor = openOutfitEditor;
+
+  let outfitNoteField = null;
+  function ensureOutfitNoteField() {
+    if (outfitNoteField && document.body.contains(outfitNoteField)) return outfitNoteField;
+    const nameInput = $('#outfitName');
+    if (!nameInput) return null;
+    const label = document.createElement('label');
+    label.className = 'outfit-note-field';
+    label.innerHTML = '<span>搭配备注 <span class="optional">选填</span></span><textarea id="outfitNote" rows="3" maxlength="1000" placeholder="记录这套搭配的场合、灵感或提醒…" autocomplete="off" spellcheck="false"></textarea><span class="note-count"><span id="outfitNoteCount">0</span>/1000</span>';
+    const anchor = nameInput.closest('label') || nameInput;
+    anchor.after(label);
+    const textarea = label.querySelector('#outfitNote');
+    textarea.addEventListener('input', () => {
+      const count = label.querySelector('#outfitNoteCount');
+      if (count) count.textContent = String(textarea.value.length);
+      setDialogError(editorDialog, '');
+    });
+    outfitNoteField = label;
+    return label;
+  }
 
   function editorItemIds() {
     if (!editorState) return [];
@@ -2242,6 +2342,11 @@
       setDialogError(editorDialog, '搭配名称不能超过 30 个字。');
       return;
     }
+    const note = ($('#outfitNote') && $('#outfitNote').value ? $('#outfitNote').value : '').trim();
+    if (note.length > 1000) {
+      setDialogError(editorDialog, '搭配备注不能超过 1000 个字。');
+      return;
+    }
     const items = draft.items
       .filter(piece => pieceAvailable(piece))
       .map(piece => {
@@ -2258,6 +2363,10 @@
           };
           if (typeof piece.photo === 'string' && piece.photo) out.photo = piece.photo;
           if (typeof piece.name === 'string' && piece.name.trim()) out.name = piece.name.trim();
+          if (piece.cutoutTrimmed === true && typeof piece.cutoutTrim === 'string' && piece.cutoutTrim) {
+            out.cutoutTrim = piece.cutoutTrim;
+            out.cutoutTrimmed = true;
+          }
           return out;
         }
         const out = {
@@ -2270,6 +2379,10 @@
           locked: pieceLocked(piece),
         };
         if (typeof piece.cutout === 'string' && piece.cutout) out.cutout = piece.cutout;
+        if (piece.cutoutTrimmed === true && typeof piece.cutoutTrim === 'string' && piece.cutoutTrim) {
+          out.cutoutTrim = piece.cutoutTrim;
+          out.cutoutTrimmed = true;
+        }
         return out;
       });
     if (!items.length && draft.cover.kind !== 'photo') {
@@ -2285,6 +2398,7 @@
       const saved = await store.saveOutfit({
         id: draft.id,
         name,
+        note,
         items,
         cover: draft.cover,
         groupIds: Array.isArray(draft.groupIds) ? draft.groupIds.slice() : [],
@@ -2349,6 +2463,691 @@
     button.onclick = () => editorDialog.close();
   });
 
+  /* ---------------------------------- 搭配详情导出（本机 Canvas） -------------------------------- */
+
+  const EXPORT_MAX_BYTES = 24 * 1024 * 1024;
+  const EXPORT_CHUNK_SIZE = 32768;
+  const EXPORT_MAX_HEIGHT = 14000;
+  const EXPORT_FIELDS = [
+    ['name', '搭配名称', true],
+    ['hero', '整体大图', true],
+    ['thumbs', '逐件缩略图', true],
+    ['itemName', '衣物名称', true],
+    ['category', '分类', true],
+    ['color', '颜色', true],
+    ['size', '尺码', false],
+    ['measures', '详细尺寸', false],
+    ['itemNote', '衣物备注', false],
+    ['outfitNote', '搭配备注', true],
+    ['watermark', '水印', false],
+  ];
+  let exportDialog = null;
+  let exportState = null;
+  let exportOutfitId = null;
+
+  function bytesFromBase64(base64) {
+    const s = String(base64 || '');
+    const padding = s.endsWith('==') ? 2 : (s.endsWith('=') ? 1 : 0);
+    return Math.max(0, Math.floor(s.length * 3 / 4) - padding);
+  }
+  function loadExportImage(src) {
+    return new Promise(resolve => {
+      if (!src || typeof src !== 'string' || src.startsWith('sample:')) return resolve(null);
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+  let sampleAtlasPromise = null;
+  function loadSampleAtlas() {
+    if (sampleAtlasPromise) return sampleAtlasPromise;
+    sampleAtlasPromise = new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      try { img.src = new URL('assets/wardrobe.png', document.baseURI).href; }
+      catch (e) { img.src = 'assets/wardrobe.png'; }
+    });
+    return sampleAtlasPromise;
+  }
+  function drawSampleCell(ctx, atlas, src, dx, dy, dw, dh) {
+    if (!atlas) return;
+    const idx = Math.max(0, Math.min(11, Number(String(src).slice(7)) || 0));
+    const col = idx % 4;
+    const row = Math.floor(idx / 4);
+    const sw = atlas.naturalWidth / 4;
+    const sh = atlas.naturalHeight / 3;
+    ctx.drawImage(atlas, col * sw, row * sh, sw, sh, dx, dy, dw, dh);
+  }
+  function exportThemePalette(bgKey) {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const themeBg = (rootStyle.getPropertyValue('--bg') || '').trim() || '#faf7f0';
+    const themeInk = (rootStyle.getPropertyValue('--ink') || '').trim() || '#27332d';
+    const themeMuted = (rootStyle.getPropertyValue('--muted') || '').trim() || '#66736c';
+    const themeSurface = (rootStyle.getPropertyValue('--surface') || '').trim() || '#ffffff';
+    const themeAccent = (rootStyle.getPropertyValue('--accent') || '').trim() || '#205947';
+    const bg = bgKey === 'white' ? '#ffffff' : bgKey === 'theme' ? themeBg : '#f8f2e6';
+    const whiteLike = bgKey === 'white' || bgKey === 'theme';
+    return {
+      bg,
+      ink: whiteLike ? themeInk : '#2b332f',
+      muted: whiteLike ? themeMuted : '#6d766f',
+      accent: whiteLike ? themeAccent : '#205947',
+      card: bgKey === 'white' ? '#f8f5f0' : (bgKey === 'theme' ? themeSurface : '#fffdf8'),
+      thumbBg: bgKey === 'white' ? '#f0ece5' : (bgKey === 'theme' ? themeBg : '#f2eadc'),
+      line: 'rgba(80,90,82,.18)',
+    };
+  }
+  function roundRectPath(c, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+    c.beginPath();
+    c.moveTo(x + rr, y);
+    c.arcTo(x + w, y, x + w, y + h, rr);
+    c.arcTo(x + w, y + h, x, y + h, rr);
+    c.arcTo(x, y + h, x, y, rr);
+    c.arcTo(x, y, x + w, y, rr);
+    c.closePath();
+  }
+  function wrapExportText(ctx, text, maxWidth) {
+    const value = String(text || '');
+    if (!value) return [];
+    const out = [];
+    for (const para of value.split(/\r?\n/)) {
+      if (!para) { out.push(''); continue; }
+      let line = '';
+      for (const ch of para) {
+        const test = line + ch;
+        if (line && ctx.measureText(test).width > maxWidth) {
+          out.push(line);
+          line = ch;
+        } else line = test;
+      }
+      if (line || !out.length) out.push(line);
+    }
+    return out;
+  }
+  function exportMeasureText(item) {
+    if (!item) return '';
+    const schema = store.itemDetailSchema || {};
+    const fields = schema.measurementFields || [];
+    const m = item.measurements && typeof item.measurements === 'object' ? item.measurements : {};
+    const parts = [];
+    for (const field of fields) {
+      const value = m[field.key];
+      if (value !== undefined && value !== null && String(value).trim()) parts.push(field.label + ' ' + String(value).trim() + ' cm');
+    }
+    const fit = (schema.fitOptions || []).find(option => option.key === item.fit);
+    if (fit) parts.push('穿着感受 ' + fit.label);
+    return parts.join(' · ');
+  }
+  function exportEntries(outfit) {
+    const list = [];
+    for (const piece of (outfit && outfit.items) || []) {
+      if (isImagePiece(piece)) {
+        list.push({
+          kind: 'image', piece, item: null,
+          src: pieceImage(piece, null),
+          name: (typeof piece.name === 'string' && piece.name.trim()) ? piece.name.trim() : '搭配图片',
+          categoryText: '图片图层 · 仅保存在本搭配',
+          missing: false,
+        });
+        continue;
+      }
+      const item = itemById(piece.itemId);
+      if (!item) {
+        list.push({
+          kind: 'item', piece, item: null, src: '', name: '衣物已删除（缺图）',
+          categoryText: '原衣物已不存在', missing: true,
+        });
+        continue;
+      }
+      list.push({
+        kind: 'item', piece, item,
+        src: pieceImage(piece, item),
+        name: item.name,
+        categoryText: item.category + ' · ' + item.type,
+        missing: false,
+      });
+    }
+    return list;
+  }
+  async function renderOutfitExportImage(outfit, options, bgKey) {
+    if (!outfit) throw new Error('搭配不存在。');
+    const palette = exportThemePalette(bgKey);
+    const entries = exportEntries(outfit);
+    const coverSrc = outfit.cover && outfit.cover.kind === 'photo' ? (outfit.cover.src || '') : '';
+    const uniqueSrcs = [...new Set([...entries.map(e => e.src), coverSrc].filter(s => s && typeof s === 'string' && !s.startsWith('sample:')))];
+    const loaded = await Promise.all(uniqueSrcs.map(src => loadExportImage(src)));
+    const hasSamples = [...entries.map(e => e.src), coverSrc].some(s => typeof s === 'string' && s.startsWith('sample:'));
+    const sampleAtlas = hasSamples ? await loadSampleAtlas() : null;
+    const images = new Map();
+    uniqueSrcs.forEach((src, i) => images.set(src, loaded[i]));
+    const measureCanvas = document.createElement('canvas');
+    const mctx = measureCanvas.getContext('2d');
+    function buildPlan(W) {
+      const ops = [];
+      const pad = Math.round(W * 0.06);
+      const innerW = W - pad * 2;
+      let y = Math.round(W * 0.05);
+      const addText = (text, opt) => {
+        const o = opt || {};
+        const font = o.font || '400 26px "Noto Sans SC","Microsoft YaHei",sans-serif';
+        const lh = o.lineHeight || 38;
+        mctx.font = font;
+        const lines = wrapExportText(mctx, text, o.maxWidth || innerW);
+        if (!lines.length) return 0;
+        ops.push(ctx => {
+          ctx.font = font;
+          ctx.fillStyle = o.color || palette.ink;
+          ctx.textBaseline = 'top';
+          ctx.textAlign = o.align || 'left';
+          lines.forEach((line, idx) => ctx.fillText(line, o.x, o.y + idx * lh));
+        });
+        return lines.length * lh;
+      };
+      if (options.name) {
+        y += addText(outfit.name || '未命名搭配', { font: '700 46px "Noto Sans SC","Microsoft YaHei",sans-serif', lineHeight: 62, x: pad, y, maxWidth: innerW, color: palette.ink });
+        y += 20;
+      }
+      if (options.hero) {
+        if (coverSrc) {
+          const img = images.get(coverSrc);
+          const boxH = img ? Math.min(960, Math.max(260, Math.round(innerW * img.naturalHeight / Math.max(1, img.naturalWidth)))) : 280;
+          const boxY = y;
+          ops.push(ctx => {
+            roundRectPath(ctx, pad, boxY, innerW, boxH, 26); ctx.fillStyle = palette.card; ctx.fill();
+            ctx.strokeStyle = palette.line; ctx.lineWidth = 2; ctx.stroke();
+            if (img) {
+              const ratio = Math.min(innerW / img.naturalWidth, boxH / img.naturalHeight);
+              const dw = Math.max(1, Math.round(img.naturalWidth * ratio));
+              const dh = Math.max(1, Math.round(img.naturalHeight * ratio));
+              const dx = pad + (innerW - dw) / 2;
+              const dy = boxY + (boxH - dh) / 2;
+              ctx.save(); roundRectPath(ctx, pad + 10, boxY + 10, innerW - 20, boxH - 20, 20); ctx.clip(); ctx.drawImage(img, dx, dy, dw, dh); ctx.restore();
+            } else {
+              ctx.fillStyle = palette.muted; ctx.font = '500 28px "Noto Sans SC","Microsoft YaHei",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText('封面图片不可用或已缺失', pad + innerW / 2, boxY + boxH / 2);
+            }
+          });
+          y += boxH + 28;
+        } else if (entries.length) {
+          const boxH = Math.round(innerW * 4 / 3);
+          const boxY = y;
+          ops.push(ctx => {
+            roundRectPath(ctx, pad, boxY, innerW, boxH, 26); ctx.fillStyle = palette.card; ctx.fill();
+            ctx.strokeStyle = palette.line; ctx.lineWidth = 2; ctx.stroke();
+            ctx.save(); roundRectPath(ctx, pad + 2, boxY + 2, innerW - 4, boxH - 4, 24); ctx.clip();
+            for (const entry of entries) {
+              const img = images.get(entry.src);
+              const isSample = typeof entry.src === 'string' && entry.src.startsWith('sample:');
+              const piece = entry.piece || {};
+              if (img || (isSample && sampleAtlas)) {
+                const aspect = isSample ? 4 / 3 : img.naturalHeight / Math.max(1, img.naturalWidth);
+                const w = innerW * 0.42 * Math.max(0.2, Math.min(4, Number(piece.scale) || 1));
+                const h = w * aspect;
+                const cx = pad + (Math.max(0, Math.min(100, Number(piece.x) || 50)) / 100) * innerW;
+                const cy = boxY + (Math.max(0, Math.min(100, Number(piece.y) || 50)) / 100) * boxH;
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.rotate((Number(piece.rotation) || 0) * Math.PI / 180);
+                ctx.globalAlpha = Math.max(0, Math.min(1, (piece.opacity === undefined ? 100 : Number(piece.opacity)) / 100));
+                if (isSample) drawSampleCell(ctx, sampleAtlas, entry.src, -w / 2, -h / 2, w, h);
+                else ctx.drawImage(img, -w / 2, -h / 2, w, h);
+                ctx.restore();
+              } else {
+                const cx = pad + (Math.max(0, Math.min(100, Number(piece.x) || 50)) / 100) * innerW;
+                const cy = boxY + (Math.max(0, Math.min(100, Number(piece.y) || 50)) / 100) * boxH;
+                const bw = Math.max(90, innerW * 0.26);
+                const bh = bw * 1.15;
+                roundRectPath(ctx, cx - bw / 2, cy - bh / 2, bw, bh, 18); ctx.fillStyle = palette.thumbBg; ctx.fill();
+                ctx.strokeStyle = palette.line; ctx.lineWidth = 2; ctx.stroke();
+                ctx.fillStyle = palette.muted; ctx.font = '500 20px "Noto Sans SC","Microsoft YaHei",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(entry.missing ? '缺图' : '图片缺失', cx, cy);
+              }
+            }
+            ctx.restore();
+          });
+          y += boxH + 28;
+        } else {
+          ops.push(ctx => {
+            roundRectPath(ctx, pad, y, innerW, 220, 24); ctx.fillStyle = palette.card; ctx.fill();
+            ctx.fillStyle = palette.muted; ctx.font = '500 26px "Noto Sans SC","Microsoft YaHei",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText('暂无搭配图片', pad + innerW / 2, y + 110);
+          });
+          y += 220 + 28;
+        }
+      }
+      const showDetails = entries.length && (options.thumbs || options.itemName || options.category || options.color || options.size || options.measures || options.itemNote);
+      if (showDetails) {
+        y += addText('搭配明细（' + entries.length + ' 项）', { font: '700 30px "Noto Sans SC","Microsoft YaHei",sans-serif', lineHeight: 42, x: pad, y, color: palette.ink });
+        y += 12;
+        const textOffset = options.thumbs ? 196 : 0;
+        for (const entry of entries) {
+          const item = entry.item;
+          const blocks = [];
+          if (options.itemName) blocks.push({ text: entry.name, font: '700 29px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 40, color: palette.ink });
+          if (options.category) blocks.push({ text: entry.categoryText, font: '400 23px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 33, color: palette.muted });
+          if (options.color && item && item.color) blocks.push({ text: '颜色：' + item.color, font: '400 23px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 33, color: palette.ink });
+          if (options.size && item && typeof item.size === 'string' && item.size.trim()) blocks.push({ text: '尺码：' + item.size.trim(), font: '400 23px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 33, color: palette.ink });
+          if (options.measures && item) { const m = exportMeasureText(item); if (m) blocks.push({ text: '详细尺寸：' + m, font: '400 23px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 34, color: palette.ink }); }
+          if (options.itemNote && item && typeof item.note === 'string' && item.note.trim()) blocks.push({ text: '衣物备注：' + item.note.trim(), font: '400 23px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 34, color: palette.ink });
+          if (entry.missing) blocks.push({ text: '原衣物已删除，仅保留搭配记录与位置。', font: '400 22px "Noto Sans SC","Microsoft YaHei",sans-serif', lh: 32, color: palette.muted });
+          const textW = Math.max(120, innerW - textOffset - 36);
+          let textH = 0;
+          for (const block of blocks) {
+            mctx.font = block.font;
+            block.lines = wrapExportText(mctx, block.text, textW);
+            block.height = block.lines.length * block.lh;
+            textH += block.height + 6;
+          }
+          if (textH > 0) textH -= 6;
+          const contentH = Math.max(options.thumbs ? 200 : 0, textH);
+          const rowH = contentH + 36;
+          const rowY = y;
+          ops.push(ctx => {
+            roundRectPath(ctx, pad, rowY, innerW, rowH, 20); ctx.fillStyle = palette.card; ctx.fill();
+            ctx.strokeStyle = palette.line; ctx.lineWidth = 1.5; ctx.stroke();
+            if (options.thumbs) {
+              const tx = pad + 18, ty = rowY + 18, tw = 160, th = 200;
+              roundRectPath(ctx, tx, ty, tw, th, 16); ctx.fillStyle = palette.thumbBg; ctx.fill();
+              const img = images.get(entry.src);
+              const isSample = typeof entry.src === 'string' && entry.src.startsWith('sample:');
+              if (img) {
+                const ratio = Math.min((tw - 12) / img.naturalWidth, (th - 12) / img.naturalHeight);
+                const dw = Math.max(1, Math.round(img.naturalWidth * ratio));
+                const dh = Math.max(1, Math.round(img.naturalHeight * ratio));
+                ctx.save(); roundRectPath(ctx, tx + 6, ty + 6, tw - 12, th - 12, 12); ctx.clip();
+                ctx.drawImage(img, tx + (tw - dw) / 2, ty + (th - dh) / 2, dw, dh);
+                ctx.restore();
+              } else if (isSample && sampleAtlas) {
+                let dw = tw - 12;
+                let dh = dw * 4 / 3;
+                if (dh > th - 12) { dh = th - 12; dw = dh * 3 / 4; }
+                ctx.save(); roundRectPath(ctx, tx + 6, ty + 6, tw - 12, th - 12, 12); ctx.clip();
+                drawSampleCell(ctx, sampleAtlas, entry.src, tx + (tw - dw) / 2, ty + (th - dh) / 2, dw, dh);
+                ctx.restore();
+              } else {
+                ctx.fillStyle = palette.muted; ctx.font = '500 20px "Noto Sans SC","Microsoft YaHei",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(entry.missing ? '缺图' : (entry.kind === 'image' ? '图片不可用' : '示例/缺图'), tx + tw / 2, ty + th / 2);
+              }
+            }
+            let ty2 = rowY + 18;
+            for (const block of blocks) {
+              ctx.font = block.font; ctx.fillStyle = block.color; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+              block.lines.forEach((line, idx) => ctx.fillText(line, pad + 18 + textOffset, ty2 + idx * block.lh));
+              ty2 += block.height + 6;
+            }
+          });
+          y += rowH + 14;
+        }
+        y += 14;
+      }
+      if (options.outfitNote && outfit.note && outfit.note.trim()) {
+        y += addText('搭配备注', { font: '700 30px "Noto Sans SC","Microsoft YaHei",sans-serif', lineHeight: 42, x: pad, y, color: palette.ink });
+        y += 8;
+        y += addText(outfit.note.trim(), { font: '400 25px "Noto Sans SC","Microsoft YaHei",sans-serif', lineHeight: 38, x: pad, y, maxWidth: innerW, color: palette.ink });
+        y += 22;
+      }
+      if (options.watermark) {
+        const wy = y + 14;
+        ops.push(ctx => {
+          ctx.strokeStyle = palette.line; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(pad, wy); ctx.lineTo(W - pad, wy); ctx.stroke();
+          ctx.fillStyle = palette.muted; ctx.font = '500 22px "Noto Sans SC","Microsoft YaHei",sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+          ctx.fillText('衣序 · 我的衣橱', W - pad, wy + 14);
+        });
+        y = wy + 62;
+      }
+      const height = Math.max(320, Math.ceil(y + Math.round(W * 0.05)));
+      return { width: W, height, ops };
+    }
+    const designW = 1080;
+    const plan = buildPlan(designW);
+    const minScale = 480 / designW;
+    const maxScale = Math.min(1, EXPORT_MAX_HEIGHT / plan.height, Math.sqrt(30000000 / Math.max(1, designW * plan.height)));
+    if (maxScale < minScale) throw new Error('图片尺寸过大，请减少展示项或衣物数量后重试。');
+    let renderScale = maxScale;
+    let quality = 0.9;
+    let result = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const outW = Math.max(1, Math.round(designW * renderScale));
+        const outH = Math.max(1, Math.round(plan.height * renderScale));
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.save();
+        ctx.scale(renderScale, renderScale);
+        for (const op of plan.ops) op(ctx);
+        ctx.restore();
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        if (!/^data:image\/jpeg;base64,/.test(dataUrl)) throw new Error('图片编码失败');
+        const base64 = dataUrl.split(',')[1] || '';
+        const bytes = bytesFromBase64(base64);
+        if (bytes > EXPORT_MAX_BYTES) {
+          lastErr = new Error('导出图片超过 24 MiB 限制，请减少展示项或衣物数量后重试。');
+          renderScale = Math.max(minScale, renderScale * 0.78);
+          quality = Math.max(0.65, quality - 0.08);
+          continue;
+        }
+        result = { dataUrl, base64, width: outW, height: outH, bytes };
+        break;
+      } catch (e) {
+        lastErr = e;
+        renderScale = Math.max(minScale, renderScale * 0.78);
+        quality = Math.max(0.65, quality - 0.08);
+      }
+    }
+    if (!result) throw lastErr || new Error('图片尺寸过大，请减少展示项或衣物数量后重试。');
+    return result;
+  }
+  function exportFilename(outfit, includeName) {
+    if (includeName === false) return '衣序搭配.jpg';
+    const safe = String((outfit && outfit.name) || '').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim().slice(0, 24);
+    return safe ? '衣序搭配-' + safe + '.jpg' : '衣序搭配.jpg';
+  }
+  function hasNativeImageExport() {
+    const n = window.YixuNative;
+    return Boolean(n && typeof n.beginImageExport === 'function' && typeof n.appendImageExport === 'function' && typeof n.finishImageExport === 'function');
+  }
+  function nativeImageExport(base64, shareBoolean, filename) {
+    return new Promise((resolve, reject) => {
+      const native = window.YixuNative;
+      if (!hasNativeImageExport()) return reject(new Error('系统导出接口不可用。'));
+      if (!/\.jpg$/i.test(filename || '')) return reject(new Error('导出文件名必须为 .jpg。'));
+      if (!base64 || /^data:/.test(base64)) return reject(new Error('图片数据格式不正确。'));
+      if (bytesFromBase64(base64) > EXPORT_MAX_BYTES) return reject(new Error('图片超过 24 MiB 限制，请减少展示项后重试。'));
+      let started = false;
+      try { started = Boolean(native.beginImageExport(filename, Boolean(shareBoolean))); } catch (e) { started = false; }
+      if (!started) return reject(new Error('无法开始导出图片，请重试。'));
+      for (let offset = 0; offset < base64.length; offset += EXPORT_CHUNK_SIZE) {
+        let ok = false;
+        try { ok = Boolean(native.appendImageExport(base64.slice(offset, offset + EXPORT_CHUNK_SIZE))); } catch (e) { ok = false; }
+        if (!ok) {
+          try { if (typeof native.cancelImageExport === 'function') native.cancelImageExport(); } catch (e) { /* ignore */ }
+          return reject(new Error('写入图片数据失败，请重试。'));
+        }
+      }
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        window.onImageExportResult = null;
+        reject(new Error('等待系统保存结果超时，请重试。'));
+      }, 120000);
+      window.onImageExportResult = (success, share) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.onImageExportResult = null;
+        resolve({ success: Boolean(success), share: Boolean(share) });
+      };
+      let finished = false;
+      try { finished = Boolean(native.finishImageExport()); } catch (e) { finished = false; }
+      if (!finished && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        window.onImageExportResult = null;
+        reject(new Error('保存图片失败，请重试。'));
+      }
+    });
+  }
+  function fallbackExportDownload(base64, filename) {
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return blob;
+  }
+  function ensureExportDialog() {
+    if (exportDialog) return exportDialog;
+    exportDialog = document.createElement('dialog');
+    exportDialog.id = 'outfitExportDialog';
+    exportDialog.className = 'outfit-export-dialog';
+    exportDialog.setAttribute('aria-labelledby', 'outfitExportTitle');
+    exportDialog.innerHTML = `
+      <div class="dialog-head"><h2 id="outfitExportTitle">导出搭配详情</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div>
+      <div class="outfit-export-body">
+        <p class="note export-tip">图片在本机生成。分享前请核对预览。</p>
+        <section class="export-options">
+          <div><h3>展示项</h3><div id="outfitExportFields" class="export-checks"></div></div>
+          <div><h3>背景</h3><div id="outfitExportBgs" class="export-bgs" role="group" aria-label="导出背景">
+            <button type="button" data-bg="cream">奶油白</button>
+            <button type="button" data-bg="white">纯白</button>
+            <button type="button" data-bg="theme">当前主题</button>
+          </div></div>
+        </section>
+        <div id="outfitExportPreviewWrap" class="export-preview-wrap">
+          <img id="outfitExportPreview" alt="导出预览">
+          <div id="outfitExportLoading" class="export-loading" hidden>正在生成预览…</div>
+        </div>
+        <p id="outfitExportStatus" class="note export-status" role="status"></p>
+        <p class="note export-hint">长图会按内容自适应；可长按预览图保存或分享。</p>
+      </div>
+      <div class="actions">
+        <button type="button" id="outfitExportClose">关闭</button>
+        <button type="button" id="outfitExportSave">保存图片</button>
+        <button type="button" id="outfitExportShare" class="primary">分享图片</button>
+      </div>`;
+    document.body.appendChild(exportDialog);
+    exportDialog.querySelector('[data-close]').onclick = () => exportDialog.close();
+    exportDialog.querySelector('#outfitExportClose').onclick = () => exportDialog.close();
+    exportDialog.querySelector('#outfitExportSave').onclick = () => deliverExport(false);
+    exportDialog.querySelector('#outfitExportShare').onclick = () => deliverExport(true);
+    exportDialog.addEventListener('close', () => {
+      if (exportState) exportState.version += 1;
+      exportState = null;
+      exportOutfitId = null;
+      window.onImageExportResult = null;
+    });
+    return exportDialog;
+  }
+  function updateExportButtons() {
+    if (!exportDialog) return;
+    const save = exportDialog.querySelector('#outfitExportSave');
+    const share = exportDialog.querySelector('#outfitExportShare');
+    const ready = Boolean(exportState && !exportState.busy && exportState.renderedVersion === exportState.version && exportState.base64);
+    if (save) save.disabled = !ready;
+    if (share) share.disabled = !ready;
+  }
+  function setExportStatus(text, isError) {
+    const el = exportDialog && exportDialog.querySelector('#outfitExportStatus');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('error', Boolean(isError));
+  }
+  function renderExportOptionsUI() {
+    const fieldsBox = exportDialog.querySelector('#outfitExportFields');
+    fieldsBox.replaceChildren();
+    for (const [key, label, def] of EXPORT_FIELDS) {
+      const lab = document.createElement('label');
+      lab.className = 'export-check';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.field = key;
+      input.checked = exportState.options[key];
+      input.onchange = () => {
+        if (!exportState) return;
+        exportState.options[key] = input.checked;
+        invalidateExportPreview();
+      };
+      const span = document.createElement('span');
+      span.textContent = label;
+      lab.append(input, span);
+      fieldsBox.append(lab);
+    }
+    const bgBox = exportDialog.querySelector('#outfitExportBgs');
+    bgBox.querySelectorAll('[data-bg]').forEach(btn => {
+      btn.onclick = () => {
+        if (!exportState) return;
+        exportState.bg = btn.dataset.bg;
+        syncExportBgUI();
+        invalidateExportPreview();
+      };
+    });
+    syncExportBgUI();
+  }
+  function syncExportBgUI() {
+    if (!exportDialog || !exportState) return;
+    exportDialog.querySelectorAll('#outfitExportBgs [data-bg]').forEach(btn => {
+      const active = btn.dataset.bg === exportState.bg;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  function invalidateExportPreview() {
+    if (!exportState) return;
+    exportState.version += 1;
+    exportState.renderedVersion = 0;
+    exportState.base64 = '';
+    exportState.token += 1;
+    const img = exportDialog.querySelector('#outfitExportPreview');
+    if (img) img.removeAttribute('src');
+    const loading = exportDialog.querySelector('#outfitExportLoading');
+    if (loading) { loading.hidden = false; loading.textContent = '正在生成预览…'; }
+    setExportStatus('');
+    updateExportButtons();
+    const token = exportState.token;
+    const myVersion = exportState.version;
+    setTimeout(async () => {
+      if (!exportState || exportState.token !== token || exportState.version !== myVersion) return;
+      try {
+        const outfit = outfitById(exportOutfitId);
+        if (!outfit) throw new Error('搭配不存在。');
+        const rendered = await renderOutfitExportImage(outfit, { ...exportState.options }, exportState.bg);
+        if (!exportState || exportState.token !== token || exportState.version !== myVersion) return;
+        exportState.base64 = rendered.base64;
+        exportState.width = rendered.width;
+        exportState.height = rendered.height;
+        exportState.filename = exportFilename(outfit, exportState.options.name);
+        exportState.renderedVersion = myVersion;
+        const img = exportDialog.querySelector('#outfitExportPreview');
+        if (img) img.src = rendered.dataUrl;
+        const loading = exportDialog.querySelector('#outfitExportLoading');
+        if (loading) loading.hidden = true;
+        setExportStatus('预览已更新。');
+        updateExportButtons();
+      } catch (e) {
+        if (!exportState || exportState.token !== token || exportState.version !== myVersion) return;
+        const loading = exportDialog.querySelector('#outfitExportLoading');
+        if (loading) loading.hidden = true;
+        setExportStatus(e && e.message ? e.message : '生成预览失败，请重试。', true);
+        updateExportButtons();
+      }
+    }, 30);
+  }
+  function openOutfitExport(outfitId) {
+    const outfit = outfitById(outfitId || viewOutfitId);
+    if (!outfit) { toast('这套搭配已不存在'); return; }
+    ensureExportDialog();
+    exportOutfitId = outfit.id;
+    const options = {};
+    for (const [key, , def] of EXPORT_FIELDS) options[key] = def;
+    exportState = { options, bg: 'cream', version: 0, renderedVersion: 0, base64: '', token: 0, filename: exportFilename(outfit), width: 0, height: 0, busy: false };
+    const title = exportDialog.querySelector('#outfitExportTitle');
+    if (title) title.textContent = '导出搭配详情 · ' + outfit.name;
+    renderExportOptionsUI();
+    const img = exportDialog.querySelector('#outfitExportPreview');
+    if (img) img.removeAttribute('src');
+    if (!exportDialog.open) exportDialog.showModal();
+    invalidateExportPreview();
+  }
+  window.openOutfitExport = openOutfitExport;
+
+  async function deliverExport(shareBoolean) {
+    if (!exportState || exportState.busy) return;
+    if (exportState.renderedVersion !== exportState.version || !exportState.base64) {
+      setExportStatus('预览正在更新，请稍候再保存或分享。', true);
+      return;
+    }
+    const stateRef = exportState;
+    const base64 = stateRef.base64;
+    const outfit = outfitById(exportOutfitId);
+    const filename = exportFilename(outfit, stateRef.options.name);
+    stateRef.busy = true;
+    updateExportButtons();
+    setExportStatus(shareBoolean ? '正在准备分享…' : '正在保存图片…');
+    try {
+      if (bytesFromBase64(base64) > EXPORT_MAX_BYTES) throw new Error('图片超过 24 MiB 限制，请减少展示项后重试。');
+      if (hasNativeImageExport()) {
+        const result = await nativeImageExport(base64, shareBoolean, filename);
+        if (result.success) setExportStatus(shareBoolean ? '已打开系统分享面板（分享是否完成以系统为准）' : '图片已保存');
+        else setExportStatus(shareBoolean ? '已取消分享或未完成。' : '图片未保存，请重试。', true);
+      } else if (shareBoolean) {
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], { type: 'image/jpeg' });
+        const file = new File([blob], filename, { type: 'image/jpeg' });
+        let canShare = false;
+        try { canShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] }); } catch (e) { canShare = false; }
+        if (canShare) {
+          try {
+            await navigator.share({ files: [file], title: stateRef.options.name && outfit ? outfit.name : '衣序搭配' });
+            setExportStatus('已打开系统分享面板（分享是否完成以系统为准）');
+          } catch (e) {
+            if (e && e.name === 'AbortError') setExportStatus('已取消分享。');
+            else {
+              fallbackExportDownload(base64, filename);
+              setExportStatus('当前浏览器无法直接分享文件，已保存图片；可长按预览图保存或分享。');
+            }
+          }
+        } else {
+          fallbackExportDownload(base64, filename);
+          setExportStatus('当前浏览器不支持直接分享文件，已保存图片；可长按预览图保存或分享。');
+        }
+      } else {
+        fallbackExportDownload(base64, filename);
+        setExportStatus('已保存图片；如未开始下载，可长按预览图保存。');
+      }
+    } catch (e) {
+      setExportStatus(e && e.message ? e.message : '操作失败，请重试。', true);
+    } finally {
+      if (stateRef === exportState) {
+        stateRef.busy = false;
+        updateExportButtons();
+      }
+    }
+  }
+  window.YixuOutfitExport = {
+    render: renderOutfitExportImage,
+    nativeExport: nativeImageExport,
+    bytesFromBase64,
+    MAX_EXPORT_BYTES: EXPORT_MAX_BYTES,
+    CHUNK_SIZE: EXPORT_CHUNK_SIZE,
+    FIELDS: EXPORT_FIELDS.map(f => ({ key: f[0], label: f[1], default: f[2] })),
+  };
+
+  function ensureOutfitExportButton() {
+    let btn = $('#outfitViewExport');
+    if (btn) return btn;
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'outfitViewExport';
+    btn.textContent = '导出图片';
+    btn.onclick = () => { if (viewOutfitId) openOutfitExport(viewOutfitId); };
+    const actions = viewDialog.querySelector('.actions');
+    const edit = $('#outfitViewEdit');
+    if (actions) {
+      if (edit && edit.parentNode === actions) actions.insertBefore(btn, edit);
+      else actions.append(btn);
+    }
+    return btn;
+  }
+
   /* ---------------------------------- 搭配查看 -------------------------------- */
 
   function renderOutfitView(outfit) {
@@ -2403,7 +3202,7 @@
         chip.dataset.itemId = item.id;
         const pic = document.createElement('span');
         pic.className = 'pick-pic';
-        pic.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
+        pic.append(picture(window.itemDisplaySrc ? window.itemDisplaySrc(item) : (store.itemImage ? store.itemImage(item) : item.photo)));
         const name = document.createElement('span');
         name.className = 'pick-name';
         name.textContent = item.name;
@@ -2441,6 +3240,54 @@
       }
       body.append(title, grid);
     }
+    ensureOutfitExportButton();
+    const noteBox = document.createElement('div');
+    noteBox.className = 'outfit-view-note';
+    const noteTitle = document.createElement('h3');
+    noteTitle.textContent = '搭配备注';
+    const noteInput = document.createElement('textarea');
+    noteInput.id = 'outfitViewNote';
+    noteInput.maxLength = 1000;
+    noteInput.rows = 3;
+    noteInput.placeholder = '记录这套搭配的场合、灵感或提醒…';
+    noteInput.value = outfit.note || '';
+    const noteRow = document.createElement('div');
+    noteRow.className = 'outfit-note-actions';
+    const noteCount = document.createElement('span');
+    noteCount.className = 'note';
+    noteCount.id = 'outfitViewNoteCount';
+    noteCount.textContent = noteInput.value.length + '/1000';
+    const noteSave = document.createElement('button');
+    noteSave.type = 'button';
+    noteSave.id = 'outfitViewNoteSave';
+    noteSave.className = 'pale-btn';
+    noteSave.textContent = '保存备注';
+    noteInput.oninput = () => { noteCount.textContent = noteInput.value.length + '/1000'; };
+    noteSave.onclick = async () => {
+      if (noteSave.disabled) return;
+      noteSave.disabled = true;
+      try {
+        const current = outfitById(viewOutfitId);
+        if (!current) throw new Error('这套搭配已不存在');
+        const saved = await store.saveOutfit({ ...current, note: noteInput.value.trim(), updatedAt: Date.now() });
+        await refresh();
+        const updated = outfitById(saved.id);
+        if (updated && viewDialog.open) {
+          const scroller = $('#outfitViewBody');
+          const scrollTop = scroller ? scroller.scrollTop : 0;
+          renderOutfitView(updated);
+          if (scroller) scroller.scrollTop = scrollTop;
+        }
+        toast('搭配备注已保存');
+      } catch (e) {
+        toast(e && e.message ? e.message : '保存备注失败');
+      } finally {
+        noteSave.disabled = false;
+      }
+    };
+    noteRow.append(noteCount, noteSave);
+    noteBox.append(noteTitle, noteInput, noteRow);
+    body.append(noteBox);
   }
 
   function openOutfitView(id) {

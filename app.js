@@ -121,9 +121,30 @@ function picture(photo) {
   el.style.cssText = `--x:${(i%4)*100/3}%;--y:${Math.floor(i/4)*50}%;--size:${size}%`;
   return el;
 }
+function itemDisplaySrc(item) {
+  if (!item) return '';
+  if (item.cutoutTrimmed === true && typeof item.cutoutTrim === 'string' && item.cutoutTrim) return item.cutoutTrim;
+  const cutout = typeof item.cutout === 'string' ? item.cutout : '';
+  if (cutout) return cutout;
+  return typeof item.photo === 'string' ? item.photo : '';
+}
+window.itemDisplaySrc = itemDisplaySrc;
 
 let categoryTree = [];
-const state = {items:[], outfits:[], outfitGroups:[], outfitGroup:'', page:PAGE_ALL, typeId:'', color:'', size:'', query:''};
+const state = {items:[], outfits:[], outfitGroups:[], outfitGroup:'', page:PAGE_ALL, subIds:[], colors:[], size:'', query:'', filterCounts:[], itemSort:'new', outfitSort:'updated', itemView:'grid3', outfitView:'grid3'};
+function normalizeViewKey(value) {
+  if (['grid2','grid3','list','large'].includes(value)) return value;
+  if (value === 'grid') return 'grid3';
+  return '';
+}
+try {
+  const savedSort = localStorage.getItem('yixu-outfit-sort');
+  if (['new','old','updated','name','count'].includes(savedSort)) state.outfitSort = savedSort;
+  const savedItemView = normalizeViewKey(localStorage.getItem('yixu-item-view'));
+  const savedOutfitView = normalizeViewKey(localStorage.getItem('yixu-outfit-view'));
+  if (savedItemView) state.itemView = savedItemView;
+  if (savedOutfitView) state.outfitView = savedOutfitView;
+} catch (e) { /* ignore */ }
 const pageHistory = [];
 let toastTimer;
 function toast(message) {
@@ -163,35 +184,30 @@ function subById(id) {
   return null;
 }
 function reconcileState() {
-  if (state.page === PAGE_OUTFITS || state.page === PAGE_CALENDAR || state.page === PAGE_SETTINGS) {
-    state.typeId = '';
-    state.color = '';
+  if (state.page === PAGE_CALENDAR || state.page === PAGE_SETTINGS) {
+    state.subIds = [];
+    state.colors = [];
     state.size = '';
-  } else if (state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES) {
+    state.filterCounts = [];
+  } else if (state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES && state.page !== PAGE_OUTFITS) {
     const top = topById(state.page);
-    if (top) {
-      if (state.typeId) {
-        const found = subById(state.typeId);
-        if (!found || found.top.id !== top.id) state.typeId = '';
-      }
-    } else {
+    if (!top) {
       state.page = PAGE_ALL;
-      state.typeId = '';
+      state.subIds = [];
     }
-  } else if (state.typeId && !subById(state.typeId)) {
-    state.typeId = '';
   }
-  if (state.color && !Object.prototype.hasOwnProperty.call(colors, state.color)) state.color = '';
+  state.subIds = [...new Set(Array.isArray(state.subIds) ? state.subIds : [])].filter(id => subById(id));
+  state.colors = [...new Set(Array.isArray(state.colors) ? state.colors : [])].filter(name => Object.prototype.hasOwnProperty.call(colors, name));
+  state.filterCounts = [...new Set(Array.isArray(state.filterCounts) ? state.filterCounts : [])].filter(key => ['0','1','2','3','4','5+'].includes(key));
   if (state.outfitGroup && !state.outfitGroups.some(group => group.id === state.outfitGroup)) state.outfitGroup = '';
 }
 function reset(page) {
   Object.assign(state,{
     page: page || PAGE_ALL,
-    typeId:'', color:'', size:'', query:'', outfitGroup:''
+    subIds:[], colors:[], size:'', query:'', outfitGroup:'', filterCounts:[], itemSort:'new'
   });
   reconcileState();
   $('#query').value='';
-  $('#sort').selectedIndex=0;
   setSearchOpen(false);
 }
 function switchPage(pageKey, options) {
@@ -203,6 +219,7 @@ function switchPage(pageKey, options) {
     if (pageHistory.length > 30) pageHistory.shift();
   }
   nav(false);
+  closeViewMenu();
   reset(next);
   render();
   if (!opts.keepScroll) window.scrollTo(0, 0);
@@ -210,6 +227,13 @@ function switchPage(pageKey, options) {
 window.setMainPage = page => switchPage(page);
 window.switchMainPage = page => switchPage(page);
 window.yixuHandleBack = () => {
+  if (window.YixuEditorShell && window.YixuEditorShell.exitTopFullscreen()) {
+    return true;
+  }
+  if (isViewMenuOpen()) {
+    closeViewMenu();
+    return true;
+  }
   while (pageHistory.length) {
     const prev = pageHistory.pop();
     if (prev && prev !== state.page) {
@@ -219,15 +243,130 @@ window.yixuHandleBack = () => {
   }
   return false;
 };
-function applyFilter(pageKey, typeId, color, size) {
-  Object.assign(state,{
-    page: pageKey || PAGE_ALL,
-    typeId: typeId || '',
-    color: color || '',
-    size: (size || '').trim()
-  });
-  reconcileState();
-  render();
+function cloneFilter(source) {
+  const f = source || state;
+  return {
+    subIds: Array.isArray(f.subIds) ? f.subIds.slice() : [],
+    colors: Array.isArray(f.colors) ? f.colors.slice() : [],
+    size: typeof f.size === 'string' ? f.size : '',
+    filterCounts: Array.isArray(f.filterCounts) ? f.filterCounts.slice() : [],
+  };
+}
+function clearFilterFields(f, mode) {
+  f.subIds = [];
+  f.colors = [];
+  f.filterCounts = [];
+  if (mode !== 'outfits' && mode !== 'picker') f.size = '';
+}
+function itemSubId(item) {
+  if (!item) return '';
+  for (const top of categoryTree) {
+    if (top.name !== item.category) continue;
+    for (const sub of top.children || []) if (sub.name === item.type) return sub.id;
+  }
+  return '';
+}
+function itemFilterMatch(item, f, includeQuery) {
+  if (!item) return false;
+  if (f.subIds && f.subIds.length) {
+    const sid = itemSubId(item);
+    if (!sid || !f.subIds.includes(sid)) return false;
+  }
+  if (f.colors && f.colors.length && !f.colors.includes(item.color)) return false;
+  if (f.size && (typeof item.size === 'string' ? item.size.trim() : '') !== f.size) return false;
+  if (includeQuery !== false && f.query) {
+    const careLabels=(item.care||[]).map(key=>{const found=(window.wardrobeStore.itemDetailSchema?.careOptions||[]).find(option=>option.key===key);return found?found.label:'';});
+    const haystack=[item.name,item.category,item.type,item.color,item.note || '',item.careNote || '',...careLabels].join(' ').toLowerCase();
+    if (!haystack.includes(f.query.toLowerCase().trim())) return false;
+  }
+  return true;
+}
+function outfitLinked(outfit, itemMap) {
+  const map = itemMap || new Map(state.items.map(item => [item.id, item]));
+  const linked = [];
+  for (const piece of (outfit && outfit.items) || []) {
+    if (!piece || !piece.itemId) continue;
+    const item = map.get(piece.itemId);
+    if (item) linked.push({ piece, item });
+  }
+  return linked;
+}
+function outfitCountValue(outfit, itemMap) { return outfitLinked(outfit, itemMap).length; }
+function outfitMatchesState(outfit, f, includeGroup, itemMap) {
+  const filter = f || state;
+  const query = (state.query || '').toLowerCase().trim();
+  if (includeGroup !== false && state.outfitGroup && !(outfit.groupIds || []).includes(state.outfitGroup)) return false;
+  if (query) {
+    const haystack = [outfit.name || '', outfit.note || ''].join(' ').toLowerCase();
+    if (!haystack.includes(query)) return false;
+  }
+  const linked = outfitLinked(outfit, itemMap);
+  const hasSubs = Boolean(filter.subIds && filter.subIds.length);
+  const hasColors = Boolean(filter.colors && filter.colors.length);
+  if (hasSubs || hasColors) {
+    if (!linked.some(({ item }) => (!hasSubs || filter.subIds.includes(itemSubId(item))) && (!hasColors || filter.colors.includes(item.color)))) return false;
+  }
+  if (filter.filterCounts && filter.filterCounts.length) {
+    const n = linked.length;
+    if (!filter.filterCounts.some(key => key === '5+' ? n >= 5 : n === Number(key))) return false;
+  }
+  return true;
+}
+function compareOutfits(a, b, itemMap) {
+  const mode = state.outfitSort;
+  if (mode === 'name') return (a.name || '').localeCompare(b.name || '', 'zh');
+  if (mode === 'old') return (a.createdAt || 0) - (b.createdAt || 0);
+  if (mode === 'new') return (b.createdAt || 0) - (a.createdAt || 0);
+  if (mode === 'count') return outfitCountValue(b, itemMap) - outfitCountValue(a, itemMap) || (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0);
+  return (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0);
+}
+function filterIsActive(mode, f) {
+  const filter = f || state;
+  if (filter.subIds.length || filter.colors.length) return true;
+  if (mode === 'outfits' || mode === 'picker') return mode === 'outfits' && filter.filterCounts.length > 0;
+  return Boolean(filter.size) || filter.filterCounts.length > 0;
+}
+function renderFilterTags(container, mode, filter, onChange, onClearAll) {
+  if (!container) return;
+  const f = filter || state;
+  container.replaceChildren();
+  const tags = [];
+  for (const id of (f.subIds || [])) {
+    const found = subById(id);
+    if (!found) continue;
+    tags.push({ label: found.top.name + ' · ' + found.sub.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
+  }
+  for (const name of (f.colors || [])) {
+    tags.push({ label: name, swatch: colors[name], remove: () => { f.colors = f.colors.filter(x => x !== name); } });
+  }
+  if ((mode === 'wardrobe' || mode === 'favorites') && f.size) {
+    tags.push({ label: '尺码：' + f.size, remove: () => { f.size = ''; } });
+  }
+  if (mode === 'outfits') {
+    for (const key of (f.filterCounts || [])) {
+      tags.push({ label: key === '5+' ? '5 件及以上' : (key === '0' ? '0 件（纯图片）' : key + ' 件'), remove: () => { f.filterCounts = f.filterCounts.filter(x => x !== key); } });
+    }
+  }
+  container.hidden = tags.length === 0;
+  if (!tags.length) return;
+  for (const tag of tags) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'applied-tag';
+    if (tag.swatch) { const s = document.createElement('i'); s.className = 'applied-swatch'; s.style.background = tag.swatch; b.append(s); }
+    b.append(tag.label);
+    b.insertAdjacentHTML('beforeend', icon('x'));
+    b.title = '移除筛选：' + tag.label;
+    b.onclick = () => { tag.remove(); onChange && onChange(); };
+    container.append(b);
+  }
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'applied-clear';
+  clear.textContent = '清空';
+  clear.title = '清空全部筛选条件';
+  clear.onclick = () => { clearFilterFields(f, mode); if (onClearAll) onClearAll(); else if (onChange) onChange(); };
+  container.append(clear);
 }
 function button(label, symbol, callback) {
   const b=document.createElement('button');
@@ -305,18 +444,7 @@ function onPage(item,pageKey) {
 }
 function matches(item) {
   if (!onPage(item,state.page)) return false;
-  if (state.typeId) {
-    const found=subById(state.typeId);
-    if (!found || item.type!==found.sub.name || item.category!==found.top.name) return false;
-  }
-  if (state.color && item.color!==state.color) return false;
-  if (state.size && (typeof item.size === 'string' ? item.size.trim() : '') !== state.size) return false;
-  if (state.query) {
-    const careLabels=(item.care||[]).map(key=>{const found=(window.wardrobeStore.itemDetailSchema?.careOptions||[]).find(option=>option.key===key);return found?found.label:'';});
-    const haystack=[item.name,item.category,item.type,item.color,item.note || '',item.careNote || '',...careLabels].join(' ').toLowerCase();
-    if (!haystack.includes(state.query.toLowerCase().trim())) return false;
-  }
-  return true;
+  return itemFilterMatch(item, state, true);
 }
 function card(item) {
   const el=document.createElement('article');
@@ -324,7 +452,7 @@ function card(item) {
   const open=button('',null,()=>window.openItemDetail(item));
   open.className='open';
   open.innerHTML='<span class="picture"></span><span class="info"><strong></strong><span class="meta"></span><i class="swatch"></i></span>';
-  open.firstChild.append(picture(window.wardrobeStore.itemImage ? window.wardrobeStore.itemImage(item) : item.photo));
+  open.firstChild.append(picture(itemDisplaySrc(item)));
   open.querySelector('strong').textContent=item.name;
   open.querySelector('.meta').textContent=item.category+' · '+item.type;
   const swatch=open.querySelector('.swatch');
@@ -368,6 +496,7 @@ function render() {
   const calendarPage=state.page===PAGE_CALENDAR;
   const settingsPage=state.page===PAGE_SETTINGS;
   const itemPage=!outfitsPage && !calendarPage && !settingsPage;
+  const filterMode=outfitsPage?'outfits':(state.page===PAGE_FAVORITES?'favorites':'wardrobe');
   const quickStrip=$('#quick');
   if (quickStrip) {
     quickStrip.hidden=!itemPage;
@@ -379,11 +508,10 @@ function render() {
     mainEl.classList.toggle('calendar-page',calendarPage);
     mainEl.classList.toggle('settings-page',settingsPage);
   }
-  const outfitsQuery=state.query.toLowerCase().trim();
-  const visibleOutfits=state.outfits.filter(outfit=>(!outfitsQuery||outfit.name.toLowerCase().includes(outfitsQuery)) && (!state.outfitGroup||(outfit.groupIds||[]).includes(state.outfitGroup)));
+  const itemMap=new Map(state.items.map(item=>[item.id,item]));
+  const visibleOutfits=state.outfits.filter(outfit=>outfitMatchesState(outfit, state, true, itemMap)).sort((a,b)=>compareOutfits(a,b,itemMap));
   const items=state.items.filter(matches);
-  const sort=$('#sort').selectedIndex;
-  items.sort((a,b)=>sort===2 ? a.name.localeCompare(b.name,'zh') : (sort===0?-1:1)*(a.createdAt-b.createdAt));
+  items.sort((a,b)=>state.itemSort==='name' ? a.name.localeCompare(b.name,'zh') : (state.itemSort==='old'?1:-1)*(a.createdAt-b.createdAt));
   for (const {page,link,number} of navEntries) {
     number.textContent=page===PAGE_OUTFITS?state.outfits.length:state.items.filter(item=>onPage(item,page)).length;
     mark(link,page===state.page);
@@ -406,8 +534,27 @@ function render() {
   $('#heading').textContent=state.page===PAGE_ALL?'我的衣橱':state.page===PAGE_FAVORITES?'我的收藏':state.page===PAGE_OUTFITS?'我的搭配':calendarPage?'穿搭日历':settingsPage?'衣橱设置':(pageTop?pageTop.name:'我的衣橱');
   $('#count').textContent=outfitsPage?'共 '+visibleOutfits.length+' 套':itemPage?'共 '+items.length+' 件':'';
   const toolbar=$('.toolbar');
-  toolbar.hidden=!itemPage;
-  $('#applied').hidden=!itemPage;
+  toolbar.hidden=!(itemPage||outfitsPage);
+  if (toolbar) {
+    const sortSelect=$('#sort');
+    if (sortSelect) {
+      const opts=outfitsPage
+        ? [['new','最近添加'],['old','最早添加'],['updated','最近修改'],['name','名称排序'],['count','单品数量']]
+        : [['new','最新添加'],['old','最早添加'],['name','名称排序']];
+      const sig=opts.map(o=>o[1]).join('|');
+      if (sortSelect.dataset.opts!==sig) {
+        sortSelect.replaceChildren(...opts.map(([value,label])=>{const option=document.createElement('option'); option.value=value; option.textContent=label; return option;}));
+        sortSelect.dataset.opts=sig;
+      }
+      sortSelect.value=outfitsPage?state.outfitSort:state.itemSort;
+    }
+    syncViewMenu();
+  }
+  const appliedBox=$('#applied');
+  appliedBox.hidden=!(itemPage||outfitsPage);
+  renderFilterTags(appliedBox, filterMode, state, ()=>render());
+  const filterActive=filterIsActive(filterMode, state)||Boolean(state.query && state.query.trim());
+  $('#filter').classList.toggle('active',filterActive);
   $('#items').hidden=!itemPage;
   $('#outfitsView').hidden=!outfitsPage;
   const calendarEl=$('#calendarPage');
@@ -437,45 +584,39 @@ function render() {
     if (typeof window.openSettings==='function') window.openSettings({ fromRender: true });
     return;
   }
-  $('#filter').classList.toggle('active',Boolean(state.typeId||state.color||state.size));
-  $('#applied').replaceChildren();
-  if (state.typeId) {
-    const found=subById(state.typeId);
-    if (found) {
-      const b=button(found.sub.name,null,()=>{state.typeId='';render()});
-      b.title=found.top.name+' · '+found.sub.name;
-      b.insertAdjacentHTML('beforeend',icon('x'));
-      $('#applied').append(b);
-    }
-  }
-  if (state.color) {
-    const b=button(state.color,null,()=>{state.color='';render()});
-    b.insertAdjacentHTML('beforeend',icon('x'));
-    $('#applied').append(b);
-  }
-  if (state.size) {
-    const b=button('尺码：'+state.size,null,()=>{state.size='';render()});
-    b.dataset.filter='size';
-    b.title='尺码筛选：'+state.size;
-    b.insertAdjacentHTML('beforeend',icon('x'));
-    $('#applied').append(b);
-  }
   const subnav=$('#subnav');
   subnav.replaceChildren();
   subnav.hidden=!pageTop||!pageTop.children.length;
   if (pageTop&&pageTop.children.length) {
-    subnav.append(subnavButton('全部',null,!state.typeId,()=>{state.typeId='';render()}));
+    subnav.append(subnavButton('全部',null,!state.subIds.length,()=>{state.subIds=[];render()}));
+    const topChildIds=pageTop.children.map(child=>child.id);
+    const allChildrenSelected=topChildIds.length>0 && topChildIds.every(id=>state.subIds.includes(id));
+    subnav.append(subnavButton('全选',null,allChildrenSelected,()=>{
+      if (allChildrenSelected) {
+        state.subIds=state.subIds.filter(id=>!topChildIds.includes(id));
+      } else {
+        state.subIds=[...new Set([...state.subIds,...topChildIds])];
+      }
+      render();
+    }));
     for (const child of pageTop.children) {
-      subnav.append(subnavButton(child.name,child.icon,state.typeId===child.id,()=>{
-        state.typeId=state.typeId===child.id?'':child.id;
+      subnav.append(subnavButton(child.name,child.icon,state.subIds.includes(child.id),()=>{
+        if (state.subIds.includes(child.id)) state.subIds=state.subIds.filter(id=>id!==child.id);
+        else state.subIds=[...state.subIds,child.id];
         render();
       }));
     }
   }
-  $('#items').replaceChildren(...items.map(card));
+  const itemsBox=$('#items');
+  const itemView=normalizeViewKey(state.itemView) || 'grid3';
+  state.itemView=itemView;
+  itemsBox.classList.remove('view-grid2','view-grid3','view-list','view-large','list');
+  itemsBox.classList.add('view-' + itemView);
+  if (itemView === 'list') itemsBox.classList.add('list');
+  itemsBox.replaceChildren(...items.map(card));
   $('#empty').hidden=!!items.length;
   if (!items.length) {
-    const filtered=state.typeId||state.color||state.size||state.query;
+    const filtered=state.subIds.length||state.colors.length||state.size||state.query;
     const favorites=state.page===PAGE_FAVORITES;
     $('#empty h2').textContent=filtered?'没有符合条件的衣物':favorites?'还没有收藏衣物':'这里还没有衣物';
     const action=$('#empty button');
@@ -499,7 +640,7 @@ async function refresh(revealItem) {
   reconcileState();
   if(revealItem) {
     if(!matches(revealItem)) reset(onPage(revealItem,state.page)?state.page:PAGE_ALL);
-    if (!revealItem.id.startsWith('sample-') && $('#sort').selectedIndex===0 && state.items.every(x=>x.createdAt<=revealItem.createdAt)) window.scrollTo(0,0);
+    if (!revealItem.id.startsWith('sample-') && state.itemSort==='new' && state.items.every(x=>x.createdAt<=revealItem.createdAt)) window.scrollTo(0,0);
   }
   render();
 }
@@ -531,7 +672,392 @@ $('#add').onclick=()=>{
 };
 $('#filter').onclick=()=>window.openFilter();
 $('#settings').onclick=()=>switchPage(PAGE_SETTINGS);
-$('#sort').onchange=render;
+$('#sort').onchange=()=>{
+  const value=$('#sort').value;
+  if (state.page===PAGE_OUTFITS) {
+    state.outfitSort=['new','old','updated','name','count'].includes(value)?value:'updated';
+    try { localStorage.setItem('yixu-outfit-sort',state.outfitSort); } catch (e) { /* ignore */ }
+  } else {
+    state.itemSort=['new','old','name'].includes(value)?value:'new';
+  }
+  render();
+};
+const VIEW_OPTIONS = [
+  { key: 'grid2', label: '双列', path: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+  { key: 'grid3', label: '三列', path: 'M3 4h4v4H3zM10 4h4v4h-4zM17 4h4v4h-4zM3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4zM3 16h4v4H3zM10 16h4v4h-4zM17 16h4v4h-4z' },
+  { key: 'list', label: '列表', path: 'M4 6h16M4 12h16M4 18h16' },
+  { key: 'large', label: '大图', path: 'M5 4h14v16H5z' },
+];
+function viewSvg(path, extraClass) {
+  return '<svg class="icon' + (extraClass ? ' ' + extraClass : '') + '" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
+}
+function ensureViewPicker() {
+  let picker = document.getElementById('viewPicker');
+  if (picker) return picker;
+  document.querySelectorAll('.views').forEach(el => el.remove());
+  const tools = document.querySelector('.toolbar .tools');
+  if (!tools) return null;
+  picker = document.createElement('div');
+  picker.id = 'viewPicker';
+  picker.className = 'view-picker';
+  picker.innerHTML = '<button type="button" id="viewMenuBtn" class="view-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="viewMenu" aria-label="切换视图"></button>';
+  tools.appendChild(picker);
+  const btn = picker.querySelector('#viewMenuBtn');
+  const menu = document.createElement('div');
+  menu.id = 'viewMenu';
+  menu.className = 'view-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '视图选项');
+  menu.hidden = true;
+  document.body.appendChild(menu);
+  for (const option of VIEW_OPTIONS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'view-menu-item';
+    item.setAttribute('role', 'menuitemradio');
+    item.dataset.view = option.key;
+    item.innerHTML = viewSvg(option.path) + '<span class="vm-label">' + option.label + '</span>' + viewSvg('M5 12l5 5 9-10', 'vm-check');
+    item.onclick = () => selectPageView(option.key);
+    menu.appendChild(item);
+  }
+  btn.onclick = event => {
+    event.stopPropagation();
+    if (isViewMenuOpen()) closeViewMenu();
+    else openViewMenu();
+  };
+  menu.onclick = event => event.stopPropagation();
+  document.addEventListener('pointerdown', event => {
+    if (!isViewMenuOpen()) return;
+    if (!picker.contains(event.target) && !menu.contains(event.target)) closeViewMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && isViewMenuOpen()) {
+      event.preventDefault();
+      closeViewMenu();
+      btn.focus();
+    }
+  });
+  window.addEventListener('resize', () => { if (isViewMenuOpen()) closeViewMenu(); });
+  window.addEventListener('scroll', () => { if (isViewMenuOpen()) closeViewMenu(); }, true);
+  picker.querySelector('#viewMenuBtn').addEventListener('keydown', event => {
+    if (!isViewMenuOpen()) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const items = [...menu.querySelectorAll('[data-view]')];
+      const current = items.indexOf(document.activeElement);
+      const next = event.key === 'ArrowDown' ? (current + 1 + items.length) % items.length : (current - 1 + items.length) % items.length;
+      items[next].focus();
+    }
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = [...menu.querySelectorAll('[data-view]')];
+    const current = items.indexOf(document.activeElement);
+    const next = event.key === 'ArrowDown' ? (current + 1 + items.length) % items.length : (current - 1 + items.length) % items.length;
+    items[next].focus();
+  });
+  return picker;
+}
+function currentPageView() {
+  const outfits = state.page === PAGE_OUTFITS;
+  const key = normalizeViewKey(outfits ? state.outfitView : state.itemView) || 'grid3';
+  return { outfits, key, option: VIEW_OPTIONS.find(o => o.key === key) || VIEW_OPTIONS[1] };
+}
+function syncViewMenu() {
+  const picker = ensureViewPicker();
+  if (!picker) return;
+  const btn = picker.querySelector('#viewMenuBtn');
+  const menu = document.getElementById('viewMenu');
+  if (!menu) return;
+  const { key, option } = currentPageView();
+  btn.innerHTML = viewSvg(option.path) + viewSvg('M6 9l6 6 6-6', 'view-trigger-chev');
+  btn.setAttribute('aria-label', '切换视图，当前' + option.label);
+  btn.title = '视图：' + option.label;
+  menu.querySelectorAll('[data-view]').forEach(item => {
+    const selected = item.dataset.view === key;
+    item.setAttribute('aria-checked', String(selected));
+    item.classList.toggle('selected', selected);
+    const check = item.querySelector('.vm-check');
+    if (check) {
+      if (selected) check.removeAttribute('hidden');
+      else check.setAttribute('hidden', '');
+    }
+  });
+}
+function isViewMenuOpen() {
+  const menu = document.getElementById('viewMenu');
+  return Boolean(menu && !menu.hidden);
+}
+function openViewMenu() {
+  const picker = ensureViewPicker();
+  if (!picker) return;
+  syncViewMenu();
+  const menu = document.getElementById('viewMenu');
+  const btn = picker.querySelector('#viewMenuBtn');
+  const rect = btn.getBoundingClientRect();
+  menu.style.position = 'fixed';
+  menu.style.top = Math.round(rect.bottom + 8) + 'px';
+  menu.style.right = Math.max(8, Math.round(window.innerWidth - rect.right)) + 'px';
+  menu.style.left = 'auto';
+  menu.style.zIndex = '100';
+  menu.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  const selected = menu.querySelector('[aria-checked="true"]') || menu.querySelector('[data-view]');
+  if (selected) selected.focus();
+}
+function closeViewMenu() {
+  const picker = document.getElementById('viewPicker');
+  if (!picker) return;
+  const menu = document.getElementById('viewMenu');
+  const btn = picker.querySelector('#viewMenuBtn');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+function selectPageView(key) {
+  const view = normalizeViewKey(key) || 'grid3';
+  if (state.page === PAGE_OUTFITS) {
+    state.outfitView = view;
+    try { localStorage.setItem('yixu-outfit-view', view); } catch (e) { /* ignore */ }
+  } else {
+    state.itemView = view;
+    try { localStorage.setItem('yixu-item-view', view); } catch (e) { /* ignore */ }
+  }
+  closeViewMenu();
+  render();
+  const btn = document.getElementById('viewMenuBtn');
+  if (btn) btn.focus();
+}
+function openYixuFilter(options) {
+  const opts=options || {};
+  const mode=opts.mode || (state.page===PAGE_OUTFITS?'outfits':state.page===PAGE_FAVORITES?'favorites':'wardrobe');
+  const draft=cloneFilter(opts.filter || state);
+  let dialog=document.getElementById('yixuFilterDialog');
+  if (!dialog) {
+    dialog=document.createElement('dialog');
+    dialog.id='yixuFilterDialog';
+    dialog.className='unified-filter-dialog';
+    dialog.setAttribute('aria-labelledby','yixuFilterTitle');
+    dialog.innerHTML='<div class="dialog-head"><h2 id="yixuFilterTitle">筛选</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="unified-filter-body" id="yixuFilterBody"></div><div class="unified-filter-foot"><span id="yixuFilterLiveCount" role="status"></span><span class="uf-foot-spacer"></span><button type="button" id="yixuFilterReset">重置</button><button type="button" id="yixuFilterApply" class="primary">应用</button></div>';
+    document.body.appendChild(dialog);
+    dialog.addEventListener('click',event=>{
+      if (event.target!==dialog) return;
+      const r=dialog.getBoundingClientRect();
+      if (event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom) dialog.close();
+    });
+  }
+  const title=dialog.querySelector('#yixuFilterTitle');
+  const body=dialog.querySelector('#yixuFilterBody');
+  const countEl=dialog.querySelector('#yixuFilterLiveCount');
+  const resetBtn=dialog.querySelector('#yixuFilterReset');
+  const applyBtn=dialog.querySelector('#yixuFilterApply');
+  const closeBtn=dialog.querySelector('[data-close]');
+  title.textContent=opts.title || (mode==='outfits'?'筛选搭配':'筛选衣物');
+  const expanded=new Set();
+  for (const top of categoryTree) {
+    if ((top.children||[]).some(sub=>draft.subIds.includes(sub.id))) expanded.add(top.id);
+  }
+  function updateCount() {
+    let n=0;
+    try { n=typeof opts.countFn==='function'?Number(opts.countFn(cloneFilter(draft)))||0:0; } catch (e) { n=0; }
+    countEl.textContent='实时结果：'+n+' '+(opts.unit||'件');
+  }
+  function syncTopBox(top, box) {
+    const childIds=(top.children||[]).map(sub=>sub.id);
+    const checked=childIds.filter(id=>draft.subIds.includes(id)).length;
+    const badge=box.querySelector('.uf-top-selected');
+    if (badge) badge.textContent=checked?'已选 '+checked:'';
+    box.querySelectorAll('input[type=checkbox]').forEach(input=>{ input.checked=draft.subIds.includes(input.value); });
+  }
+  function renderBody() {
+    body.replaceChildren();
+    const catSection=document.createElement('section');
+    catSection.className='uf-section';
+    const catTitle=document.createElement('h3');
+    catTitle.textContent='衣物种类';
+    const catTip=document.createElement('p');
+    catTip.className='note uf-tip';
+    catTip.textContent='大类下可多选小类，可以跨分类多选。';
+    catSection.append(catTitle,catTip);
+    const tree=document.createElement('div');
+    tree.className='uf-tree';
+    for (const top of categoryTree) {
+      const box=document.createElement('div');
+      box.className='uf-top';
+      box.dataset.topId=top.id;
+      const head=document.createElement('div');
+      head.className='uf-top-head';
+      const toggle=document.createElement('button');
+      toggle.type='button';
+      toggle.className='uf-top-toggle';
+      toggle.setAttribute('aria-expanded',String(expanded.has(top.id)));
+      const arrow=document.createElement('span');
+      arrow.className='uf-arrow';
+      arrow.textContent=expanded.has(top.id)?'▾':'▸';
+      const iconSpan=categoryIconElement(top.icon);
+      const name=document.createElement('span');
+      name.className='uf-top-name';
+      name.textContent=top.name;
+      const badge=document.createElement('span');
+      badge.className='uf-top-selected';
+      toggle.append(arrow,iconSpan,name,badge);
+      const allBtn=document.createElement('button');
+      allBtn.type='button'; allBtn.className='uf-mini-btn uf-top-all'; allBtn.textContent='全选';
+      const noneBtn=document.createElement('button');
+      noneBtn.type='button'; noneBtn.className='uf-mini-btn uf-top-none'; noneBtn.textContent='取消';
+      head.append(toggle,allBtn,noneBtn);
+      const subs=document.createElement('div');
+      subs.className='uf-subs';
+      subs.hidden=!expanded.has(top.id);
+      for (const sub of (top.children||[])) {
+        const label=document.createElement('label');
+        label.className='uf-sub';
+        const input=document.createElement('input');
+        input.type='checkbox';
+        input.value=sub.id;
+        input.checked=draft.subIds.includes(sub.id);
+        input.onchange=()=>{
+          if (input.checked) { if (!draft.subIds.includes(sub.id)) draft.subIds.push(sub.id); }
+          else draft.subIds=draft.subIds.filter(id=>id!==sub.id);
+          syncTopBox(top,box); updateCount();
+        };
+        const subIcon=categoryIconElement(sub.icon);
+        const subName=document.createElement('span');
+        subName.textContent=sub.name;
+        label.append(input,subIcon,subName);
+        subs.append(label);
+      }
+      toggle.onclick=()=>{
+        if (expanded.has(top.id)) expanded.delete(top.id); else expanded.add(top.id);
+        subs.hidden=!expanded.has(top.id);
+        toggle.setAttribute('aria-expanded',String(expanded.has(top.id)));
+        arrow.textContent=expanded.has(top.id)?'▾':'▸';
+      };
+      allBtn.onclick=()=>{
+        for (const child of (top.children||[])) if (!draft.subIds.includes(child.id)) draft.subIds.push(child.id);
+        subs.querySelectorAll('input[type=checkbox]').forEach(input=>{ input.checked=true; });
+        syncTopBox(top,box); updateCount();
+      };
+      noneBtn.onclick=()=>{
+        const ids=new Set((top.children||[]).map(child=>child.id));
+        draft.subIds=draft.subIds.filter(id=>!ids.has(id));
+        subs.querySelectorAll('input[type=checkbox]').forEach(input=>{ input.checked=false; });
+        syncTopBox(top,box); updateCount();
+      };
+      box.append(head,subs);
+      syncTopBox(top,box);
+      tree.append(box);
+    }
+    catSection.append(tree);
+    body.append(catSection);
+    if (topHasChildren()) body.append(renderColorSection());
+    if (mode==='wardrobe' || mode==='favorites') body.append(renderSizeSection());
+    if (mode==='outfits') body.append(renderCountSection());
+  }
+  function topHasChildren() { return categoryTree.some(top=>(top.children||[]).length); }
+  function renderColorSection() {
+    const section=document.createElement('section');
+    section.className='uf-section';
+    const title=document.createElement('h3');
+    title.textContent='颜色';
+    const tip=document.createElement('p');
+    tip.className='note uf-tip';
+    tip.textContent='可多选颜色。';
+    const grid=document.createElement('div');
+    grid.className='uf-colors';
+    for (const name of Object.keys(colors)) {
+      const b=document.createElement('button');
+      b.type='button';
+      b.className='uf-color';
+      b.dataset.color=name;
+      const sw=document.createElement('i');
+      sw.style.background=colors[name];
+      const text=document.createElement('span');
+      text.textContent=name;
+      b.append(sw,text);
+      const sync=()=>{ const on=draft.colors.includes(name); b.classList.toggle('active',on); b.setAttribute('aria-pressed',String(on)); };
+      b.onclick=()=>{
+        if (draft.colors.includes(name)) draft.colors=draft.colors.filter(x=>x!==name);
+        else draft.colors.push(name);
+        sync(); updateCount();
+      };
+      sync();
+      grid.append(b);
+    }
+    section.append(title,tip,grid);
+    return section;
+  }
+  function renderSizeSection() {
+    const section=document.createElement('section');
+    section.className='uf-section';
+    const title=document.createElement('h3');
+    title.textContent='尺码';
+    const label=document.createElement('label');
+    label.className='uf-size-label';
+    const input=document.createElement('input');
+    input.id='yixuFilterSize';
+    input.maxLength=24;
+    input.placeholder='全部尺码（可输入自定义值）';
+    input.value=draft.size || '';
+    input.autocomplete='off';
+    input.spellcheck=false;
+    const list=document.createElement('datalist');
+    list.id='yixuFilterSizeList';
+    const sizes=[...new Set(state.items.map(item=>typeof item.size==='string'?item.size.trim():'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+    for (const size of sizes) { const option=document.createElement('option'); option.value=size; list.append(option); }
+    input.addEventListener('input',()=>{ draft.size=input.value; updateCount(); });
+    label.append(input,list);
+    const quick=document.createElement('div');
+    quick.className='size-quick filter-size-quick';
+    for (const size of sizes) {
+      const b=document.createElement('button');
+      b.type='button'; b.className='size-chip'; b.textContent=size;
+      b.onclick=()=>{ draft.size=(draft.size===size?'':size); input.value=draft.size; updateCount(); };
+      quick.append(b);
+    }
+    section.append(title,label,quick);
+    return section;
+  }
+  function renderCountSection() {
+    const section=document.createElement('section');
+    section.className='uf-section';
+    const title=document.createElement('h3');
+    title.textContent='单品数量';
+    const tip=document.createElement('p');
+    tip.className='note uf-tip';
+    tip.textContent='可多选单品数量；0 件用于纯图片搭配。';
+    const row=document.createElement('div');
+    row.className='uf-counts';
+    for (const [key,label] of [['0','0 件（纯图片）'],['1','1 件'],['2','2 件'],['3','3 件'],['4','4 件'],['5+','5 件及以上']]) {
+      const b=document.createElement('button');
+      b.type='button'; b.className='uf-count'; b.dataset.count=key; b.textContent=label;
+      const sync=()=>{ const on=draft.filterCounts.includes(key); b.classList.toggle('active',on); b.setAttribute('aria-pressed',String(on)); };
+      b.onclick=()=>{
+        if (draft.filterCounts.includes(key)) draft.filterCounts=draft.filterCounts.filter(x=>x!==key);
+        else draft.filterCounts.push(key);
+        sync(); updateCount();
+      };
+      sync(); row.append(b);
+    }
+    section.append(title,tip,row);
+    return section;
+  }
+  closeBtn.onclick=()=>dialog.close();
+  resetBtn.onclick=()=>{ clearFilterFields(draft, mode); renderBody(); updateCount(); };
+  applyBtn.onclick=()=>{
+    const result=cloneFilter(draft);
+    if (typeof opts.onApply==='function') opts.onApply(result);
+    dialog.close();
+  };
+  renderBody();
+  body.scrollTop=0;
+  updateCount();
+  if (!dialog.open) dialog.showModal();
+}
+window.openYixuFilter = openYixuFilter;
+window.renderYixuFilterTags = renderFilterTags;
+window.yixuFilterHelpers = { cloneFilter, clearFilterFields, itemFilterMatch, outfitMatchesState, outfitLinked, filterIsActive };
 const openNavButton=$('#openNav');
 if(openNavButton) openNavButton.onclick=()=>nav(true);
 const shadeButton=$('#shade');
@@ -555,13 +1081,224 @@ document.addEventListener('keydown',e=>{
     if(main && main.classList.contains('search-open')) setSearchOpen(false);
   }
 });
-for(const id of ['grid','list']) {
-  $('#'+id).onclick=()=>{
-    $('#items').classList.toggle('list',id==='list');
-    mark($('#grid'),id==='grid');
-    mark($('#list'),id==='list');
-  };
+ensureViewPicker();
+syncViewMenu();
+/* a41: 固定实时画布 + 独立可滚动工具区 + 可拖分隔条 + 可选全屏编辑 */
+const editorShells = new WeakMap();
+const EDITOR_FS_EXPAND = 'M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5';
+const EDITOR_FS_COLLAPSE = 'M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5';
+function editorShellSvg(path) {
+  return '<svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
 }
+window.YixuEditorShell = {
+  init(dialog, config) {
+    if (!dialog) return null;
+    if (editorShells.has(dialog)) return editorShells.get(dialog);
+    const cfg = config || {};
+    const container = cfg.container || dialog.querySelector('.edit-body, #outfitEditorBody, .cutout-scroll, .crop-wrap');
+    if (!container) return null;
+    dialog.classList.add('editor-shell');
+    container.classList.add('editor-split');
+    if (cfg.ratio) container.style.setProperty('--split', cfg.ratio + '%');
+    const canvasPane = document.createElement('div');
+    canvasPane.className = 'editor-pane editor-canvas-pane';
+    const toolsPane = document.createElement('div');
+    toolsPane.className = 'editor-pane editor-tools-pane';
+    const divider = document.createElement('div');
+    divider.className = 'editor-divider';
+    divider.tabIndex = 0;
+    divider.setAttribute('role', 'separator');
+    divider.setAttribute('aria-label', '拖动调整画布与工具区域比例');
+    divider.setAttribute('aria-valuemin', '22');
+    divider.setAttribute('aria-valuemax', '72');
+    const passed = new Set();
+    for (const node of cfg.canvasNodes || []) {
+      if (!node) continue;
+      passed.add(node);
+      canvasPane.appendChild(node);
+    }
+    for (const node of cfg.toolsNodes || []) {
+      if (!node) continue;
+      passed.add(node);
+      toolsPane.appendChild(node);
+    }
+    for (const child of [...container.children]) {
+      if (passed.has(child) || child === canvasPane || child === toolsPane || child === divider) continue;
+      toolsPane.appendChild(child);
+    }
+    const fsBtn = document.createElement('button');
+    fsBtn.type = 'button';
+    fsBtn.className = 'icon-btn editor-fs-btn';
+    fsBtn.dataset.editorFullscreen = '';
+    fsBtn.setAttribute('aria-label', '全屏编辑');
+    fsBtn.setAttribute('aria-pressed', 'false');
+    fsBtn.title = '全屏编辑';
+    fsBtn.innerHTML = editorShellSvg(EDITOR_FS_EXPAND);
+    const head = dialog.querySelector('.dialog-head');
+    const closeBtn = head ? head.querySelector('[data-close]') : null;
+    if (head) {
+      if (closeBtn) {
+        if (head.classList.contains('editor-topbar')) closeBtn.after(fsBtn);
+        else head.insertBefore(fsBtn, closeBtn);
+      }
+      else head.appendChild(fsBtn);
+    }
+    const fsExit = document.createElement('button');
+    fsExit.type = 'button';
+    fsExit.className = 'editor-fs-exit';
+    fsExit.hidden = true;
+    fsExit.innerHTML = editorShellSvg(EDITOR_FS_COLLAPSE) + '<span>退出全屏</span>';
+    canvasPane.appendChild(fsExit);
+    container.replaceChildren(canvasPane, divider, toolsPane);
+    const isRow = () => window.getComputedStyle(container).flexDirection === 'row';
+    let ratio = 44;
+    const clampRatio = value => Math.max(22, Math.min(72, value));
+    const updateDividerAria = () => {
+      divider.setAttribute('aria-orientation', isRow() ? 'vertical' : 'horizontal');
+    };
+    updateDividerAria();
+    const applyRatio = value => {
+      ratio = clampRatio(Number.isFinite(value) ? value : 44);
+      container.style.setProperty('--split', ratio.toFixed(2) + '%');
+      divider.setAttribute('aria-valuenow', String(Math.round(ratio)));
+      if (cfg.onLayout) requestAnimationFrame(() => cfg.onLayout('split'));
+    };
+    applyRatio(cfg.ratio || 44);
+    let drag = null;
+    divider.addEventListener('pointerdown', event => {
+      if (dialog.classList.contains('editor-fullscreen')) return;
+      const rect = container.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      drag = { id: event.pointerId, rect, row: isRow() };
+      divider.classList.add('dragging');
+      dialog.classList.add('editor-resizing');
+      try { divider.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+      event.preventDefault();
+    });
+    divider.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const pct = drag.row
+        ? (event.clientX - drag.rect.left) / drag.rect.width * 100
+        : (event.clientY - drag.rect.top) / drag.rect.height * 100;
+      applyRatio(pct);
+      event.preventDefault();
+    });
+    const endDrag = event => {
+      if (!drag) return;
+      if (event && event.pointerId !== undefined && event.pointerId !== drag.id) return;
+      drag = null;
+      divider.classList.remove('dragging');
+      dialog.classList.remove('editor-resizing');
+      try {
+        if (event && divider.hasPointerCapture && divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
+      } catch (e) { /* ignore */ }
+      if (cfg.onLayout) cfg.onLayout('split-end');
+    };
+    divider.addEventListener('pointerup', endDrag);
+    divider.addEventListener('pointercancel', endDrag);
+    divider.addEventListener('lostpointercapture', () => endDrag(null));
+    divider.addEventListener('keydown', event => {
+      const back = isRow() ? 'ArrowLeft' : 'ArrowUp';
+      const forward = isRow() ? 'ArrowRight' : 'ArrowDown';
+      if (event.key === back) { event.preventDefault(); applyRatio(ratio - 4); }
+      else if (event.key === forward) { event.preventDefault(); applyRatio(ratio + 4); }
+    });
+    const setFullscreen = on => {
+      const active = Boolean(on);
+      if (dialog.classList.contains('editor-fullscreen') === active) return;
+      dialog.classList.toggle('editor-fullscreen', active);
+      fsBtn.setAttribute('aria-pressed', String(active));
+      fsBtn.setAttribute('aria-label', active ? '退出全屏' : '全屏编辑');
+      fsBtn.title = active ? '退出全屏' : '全屏编辑';
+      fsBtn.innerHTML = editorShellSvg(active ? EDITOR_FS_COLLAPSE : EDITOR_FS_EXPAND);
+      fsExit.hidden = !active;
+      if (cfg.onFullscreen) cfg.onFullscreen(active, { dialog, split: container, canvasPane, toolsPane, divider });
+      const run = () => { if (cfg.onLayout) cfg.onLayout(active ? 'fullscreen' : 'normal'); };
+      requestAnimationFrame(run);
+      setTimeout(run, 140);
+    };
+    fsBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      setFullscreen(!dialog.classList.contains('editor-fullscreen'));
+    });
+    fsExit.addEventListener('click', event => {
+      event.stopPropagation();
+      setFullscreen(false);
+    });
+    dialog.addEventListener('cancel', event => {
+      if (dialog.classList.contains('editor-fullscreen')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setFullscreen(false);
+      }
+    }, true);
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && dialog.classList.contains('editor-fullscreen')) {
+        event.preventDefault();
+        event.stopPropagation();
+        setFullscreen(false);
+      }
+    }, true);
+    dialog.addEventListener('close', () => {
+      if (drag) endDrag(null);
+      if (dialog.classList.contains('editor-fullscreen')) setFullscreen(false);
+    });
+    window.addEventListener('resize', () => {
+      updateDividerAria();
+      if (cfg.onLayout) cfg.onLayout('resize');
+    });
+    if (window.ResizeObserver) {
+      const observer = new ResizeObserver(() => {
+        updateDividerAria();
+        if (cfg.onLayout) cfg.onLayout('resize');
+      });
+      observer.observe(canvasPane);
+      observer.observe(toolsPane);
+    }
+    const shell = {
+      dialog,
+      split: container,
+      canvasPane,
+      toolsPane,
+      divider,
+      fsBtn,
+      fsExit,
+      applyRatio,
+      layout(reason) {
+        updateDividerAria();
+        if (cfg.onLayout) cfg.onLayout(reason || 'layout');
+      },
+      setFullscreen,
+      toggleFullscreen() { setFullscreen(!dialog.classList.contains('editor-fullscreen')); },
+      isFullscreen() { return dialog.classList.contains('editor-fullscreen'); },
+      config: cfg,
+    };
+    editorShells.set(dialog, shell);
+    if (cfg.onLayout) requestAnimationFrame(() => cfg.onLayout('init'));
+    return shell;
+  },
+  get(dialog) { return editorShells.get(dialog) || null; },
+  exitFullscreen(dialog) {
+    const shell = dialog ? editorShells.get(dialog) : null;
+    if (shell && shell.isFullscreen()) {
+      shell.setFullscreen(false);
+      return true;
+    }
+    return false;
+  },
+  exitTopFullscreen() {
+    const open = [...document.querySelectorAll('dialog[open].editor-fullscreen')];
+    if (!open.length) return false;
+    const dialog = open[open.length - 1];
+    const shell = editorShells.get(dialog);
+    if (shell) {
+      shell.setFullscreen(false);
+      return true;
+    }
+    dialog.classList.remove('editor-fullscreen');
+    return true;
+  },
+};
 window.addEventListener('yixu:close-drawer',()=>nav(false));
 if (document.documentElement.dataset.iosGate === 'on') {
   // iOS Safari 首次引导期间不初始化衣橱数据库：让用户先从主屏幕独立窗口进入，

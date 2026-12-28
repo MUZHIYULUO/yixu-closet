@@ -76,6 +76,7 @@
   const MAX_CATEGORY_NAME = 20;
   const MAX_ICON_DATA_CHARS = 600000;
   const MAX_OUTFIT_NAME = 30;
+  const MAX_OUTFIT_NOTE = 1000;
   const MAX_OUTFIT_ITEMS = 30;
   const MAX_OUTFIT_IMAGE_CHARS = 3000000;
   const MAX_OUTFIT_IMAGE_NAME = 40;
@@ -205,6 +206,12 @@
         result.cutout = cutout;
       }
     }
+    if (result.cutout) {
+      const trimFields = normalizeCutoutTrimFields(value, '衣物');
+      Object.assign(result, trimFields);
+    } else if (value.cutoutTrimmed === true) {
+      throw userError('衣物缺少原始透明抠图，无法保存裁边数据。');
+    }
     if (value.care !== undefined && value.care !== null) {
       if (!Array.isArray(value.care)) throw userError('洗护方式格式不正确。');
       const seen = new Set();
@@ -238,10 +245,25 @@
     delete clean.measurements;
     delete clean.fit;
     delete clean.cutout;
+    delete clean.cutoutTrim;
+    delete clean.cutoutTrimmed;
     delete clean.care;
     delete clean.careNote;
     Object.assign(clean, normalizeItemDetails(value));
     return clean;
+  }
+
+  function normalizeCutoutTrimFields(source, label) {
+    if (!source || typeof source !== 'object') return {};
+    if (source.cutoutTrimmed === undefined || source.cutoutTrimmed === null) return {};
+    if (typeof source.cutoutTrimmed !== 'boolean') throw userError(label + '裁边标记格式不正确。');
+    if (!source.cutoutTrimmed) return {};
+    if (typeof source.cutoutTrim !== 'string') throw userError(label + '裁边数据格式不正确。');
+    const trim = source.cutoutTrim.trim();
+    if (!trim || trim.length > MAX_CUTOUT_DATA_CHARS || !CUTOUT_DATA_PATTERN.test(trim)) {
+      throw userError(label + '裁边透明图无效或过大，请重新裁边。');
+    }
+    return { cutoutTrim: trim, cutoutTrimmed: true };
   }
 
   // 1.0.0 内置分类与种类：保留用于旧备份（yixu-1）分类名与图标映射。
@@ -1133,6 +1155,11 @@
             piece.cutout = cutout;
           }
         }
+        const trimFields = normalizeCutoutTrimFields(rawItem, '搭配抠图');
+        if (trimFields.cutoutTrimmed) {
+          if (!piece.cutout) throw userError('搭配抠图缺少原始透明抠图，无法保存裁边数据。');
+          Object.assign(piece, trimFields);
+        }
         items.push(piece);
       } else {
         if (typeof rawItem.imageId !== 'string' || !ID_PATTERN.test(rawItem.imageId)) {
@@ -1170,6 +1197,8 @@
             piece.name = pieceName;
           }
         }
+        const imageTrimFields = normalizeCutoutTrimFields(rawItem, '搭配图片');
+        if (imageTrimFields.cutoutTrimmed) Object.assign(piece, imageTrimFields);
         items.push(piece);
       }
       if (items.length > MAX_OUTFIT_ITEMS) {
@@ -1193,6 +1222,13 @@
     const createdAt = Number.isSafeInteger(raw.createdAt) ? raw.createdAt : now;
     const updatedAt = Number.isSafeInteger(raw.updatedAt) ? raw.updatedAt : createdAt;
     const result = { id: raw.id, name, items, cover, createdAt, updatedAt };
+    if (raw.note !== undefined && raw.note !== null) {
+      if (typeof raw.note !== 'string') throw userError('搭配备注必须是文本。');
+      if (raw.note.length > MAX_OUTFIT_NOTE) throw userError('搭配备注不能超过 ' + MAX_OUTFIT_NOTE + ' 个字。');
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw.note)) throw userError('搭配备注包含不可用字符。');
+      const outfitNote = raw.note.trim();
+      if (outfitNote) result.note = outfitNote;
+    }
     if (raw.groupIds !== undefined && raw.groupIds !== null) {
       if (!Array.isArray(raw.groupIds)) throw userError('搭配分组数据格式不正确。');
       const groups = [];

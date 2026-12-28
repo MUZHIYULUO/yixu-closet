@@ -102,9 +102,10 @@
     } while (records.some(record => record.id === id));
     return id;
   }
-  function itemImage(item) {
-    return store.itemImage ? store.itemImage(item) : (item && (item.cutout || item.photo) || '');
-  }
+function itemImage(item) {
+  if (window.itemDisplaySrc) return window.itemDisplaySrc(item);
+  return store.itemImage ? store.itemImage(item) : (item && (item.cutout || item.photo) || '');
+}
   function makeThumb(item) {
     const box = document.createElement('span');
     box.className = 'wear-pick-pic';

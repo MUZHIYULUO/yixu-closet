@@ -607,6 +607,35 @@
     cropState.panY = Math.max(-maxY, Math.min(maxY, cropState.panY));
   }
 
+  function cropAspectRatio() {
+    const aspect = (cropState && cropState.aspect) || ($('#cropView') && $('#cropView').style.aspectRatio) || '1 / 1';
+    const parts = String(aspect).split('/').map(Number);
+    if (parts.length === 2 && parts[0] > 0 && parts[1] > 0) return parts[0] / parts[1];
+    return 1;
+  }
+
+  function fitCropView() {
+    if (!cropDialog.open) return;
+    const view = $('#cropView');
+    if (!view) return;
+    const pane = cropDialog.querySelector('.editor-canvas-pane');
+    if (!pane) return;
+    const style = window.getComputedStyle(pane);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    const bar = cropDialog.querySelector('.crop-zoom-bar');
+    const barH = bar ? bar.getBoundingClientRect().height : 0;
+    const availW = Math.max(80, pane.clientWidth - padX - 4);
+    const availH = Math.max(80, pane.clientHeight - padY - barH - 14);
+    const ratio = cropAspectRatio();
+    let w = Math.min(availW, availH * ratio);
+    let h = w / ratio;
+    if (h > availH) { h = availH; w = h * ratio; }
+    view.style.width = Math.round(w) + 'px';
+    view.style.height = Math.round(h) + 'px';
+    if (cropState) layoutCrop();
+  }
+
   function resolveCrop(dataUrl) {
     const stateCrop = cropState;
     cropState = null;
@@ -647,7 +676,7 @@
         $('#cropView').style.aspectRatio = cropState.aspect;
         setError(cropDialog, '');
         if (!cropDialog.open) cropDialog.showModal();
-        requestAnimationFrame(layoutCrop);
+        requestAnimationFrame(() => { fitCropView(); layoutCrop(); });
       };
       img.onerror = () => {
         if (cropState && cropState.img === img) resolveCrop(null);
@@ -750,7 +779,7 @@
   cropView.addEventListener('pointerup', endDrag);
   cropView.addEventListener('pointercancel', endDrag);
   window.addEventListener('resize', () => {
-    if (cropState && cropDialog.open) layoutCrop();
+    if (cropState && cropDialog.open) fitCropView();
   });
 
   /* ------------------------------- 对话框基础行为 ------------------------------ */
@@ -758,6 +787,25 @@
   for (const dialog of [categoriesDialog, askDialog, iconDialog, cropDialog]) {
     dialog.querySelectorAll('[data-close]').forEach(button => {
       button.onclick = () => dialog.close();
+    });
+  }
+  const cropWrap = cropDialog.querySelector('.crop-wrap');
+  const cropViewEl = $('#cropView');
+  const cropNote = cropWrap ? cropWrap.querySelector('.note') : null;
+  const cropZoom = $('#cropZoom');
+  if (cropWrap && cropViewEl && cropNote && cropZoom && window.YixuEditorShell) {
+    const zoomBar = document.createElement('div');
+    zoomBar.className = 'crop-zoom-bar';
+    const label = document.createElement('span');
+    label.className = 'crop-zoom-label';
+    label.textContent = '缩放';
+    zoomBar.append(label, cropZoom);
+    window.YixuEditorShell.init(cropDialog, {
+      container: cropWrap,
+      canvasNodes: [cropViewEl, zoomBar],
+      toolsNodes: [cropNote],
+      ratio: 52,
+      onLayout: () => requestAnimationFrame(fitCropView),
     });
   }
   $('#addTopCategory').onclick = () => enqueue(addTop);

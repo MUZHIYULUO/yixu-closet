@@ -14,6 +14,17 @@
   const submit = $('#form button[type=submit]');
   let draft;
   let moreMeasuresOpen = false;
+  const editBody = edit.querySelector('.edit-body');
+  const editFields = editBody ? editBody.querySelector('.fields') : null;
+  const editCanvasCol = editBody ? editBody.firstElementChild : null;
+  const editShell = window.YixuEditorShell && editBody && editCanvasCol && editFields
+    ? window.YixuEditorShell.init(edit, {
+        container: editBody,
+        canvasNodes: [editCanvasCol],
+        toolsNodes: [editFields],
+        ratio: 46,
+      })
+    : null;
 
   function error(dialog, message = '') {
     dialog.querySelector('.error').textContent = message;
@@ -314,10 +325,12 @@
 
   function showPhoto() {
     const cutout = typeof draft.cutout === 'string' ? draft.cutout : '';
-    if (draft.photo) preview.replaceChildren(picture(cutout || draft.photo));
+    const trimmed = draft.cutoutTrimmed === true && typeof draft.cutoutTrim === 'string' ? draft.cutoutTrim : '';
+    const src = cutout ? (trimmed || cutout) : draft.photo;
+    if (draft.photo) preview.replaceChildren(picture(src));
     else preview.innerHTML = icon('upload') + '<span>选择照片</span>';
     $('#photoNote').textContent = draft.photo
-      ? (draft.photo.startsWith('sample:') ? '示例衣物 · 点击更换照片' : (cutout ? '已抠图 · 原图保留，点击更换照片' : '点击更换照片'))
+      ? (draft.photo.startsWith('sample:') ? '示例衣物 · 点击更换照片' : (cutout ? (trimmed ? '已抠图并裁掉留白 · 原图保留，点击更换照片' : '已抠图 · 原图保留，点击更换照片') : '点击更换照片'))
       : (window.YixuNative || (window.__yixuIOS && window.__yixuIOS.ios)
         ? '从相册选择或拍照'
         : '也可以拖入一张衣物照片');
@@ -332,9 +345,19 @@
     window.YixuCutout.bind({
       getPhoto: () => (draft ? draft.photo || '' : ''),
       getCutout: () => (draft ? draft.cutout || '' : ''),
-      setCutout: value => {
+      getTrimState: () => ({
+        trimmed: Boolean(draft && draft.cutout && draft.cutoutTrimmed === true && typeof draft.cutoutTrim === 'string' && draft.cutoutTrim),
+      }),
+      setCutout: (value, meta) => {
         if (!draft) return;
         draft.cutout = value || '';
+        if (draft.cutout && meta && meta.trimmed && meta.trimUrl) {
+          draft.cutoutTrim = meta.trimUrl;
+          draft.cutoutTrimmed = true;
+        } else {
+          delete draft.cutoutTrim;
+          delete draft.cutoutTrimmed;
+        }
         showPhoto();
         updateCutoutUi();
       },
@@ -351,6 +374,8 @@
     try {
       current.photo = await store.photo(files[0]);
       current.cutout = '';
+      delete current.cutoutTrim;
+      delete current.cutoutTrimmed;
     } catch (e) {
       if (draft === current) error(edit, e.message || '无法处理这张图片，请换一张');
     } finally {
@@ -440,7 +465,7 @@
     }
     let defaultType = item ? item.type : '';
     if (!item) {
-      const found = state.typeId ? subById(state.typeId) : null;
+      const found = state.subIds && state.subIds.length ? subById(state.subIds[state.subIds.length - 1]) : null;
       if (found && found.top.name === defaultCategory) defaultType = found.sub.name;
     }
     if (item) {
@@ -454,7 +479,7 @@
         id: crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join(''),
         createdAt: Date.now(), favorite: state.page === PAGE_FAVORITES,
         name: '', photo: '',
-        category: defaultCategory, type: defaultType, color: state.color,
+        category: defaultCategory, type: defaultType, color: (state.colors && state.colors[0]) || '',
         size: '', note: '', measurements: {}, fit: '', cutout: '', care: [], careNote: ''
       };
     }
@@ -486,10 +511,11 @@
     options(type, childNames(draft.category), draft.type);
     palette($('#color'), draft.color, value => draft.color = value);
     renderDetailUi();
-    const editBody = edit.querySelector('.edit-body');
-    if (editBody) editBody.scrollTop = 0;
+    if (editShell) editShell.toolsPane.scrollTop = 0;
+    else if (editBody) editBody.scrollTop = 0;
     error(edit);
     edit.showModal();
+    if (editShell) requestAnimationFrame(() => editShell.layout('open'));
   };
 
   $('#form').onsubmit = event => {
@@ -515,6 +541,13 @@
       care: Array.isArray(draft.care) ? draft.care.slice() : [],
       careNote: careNoteInput ? careNoteInput.value : ''
     };
+    if (item.cutout && draft.cutoutTrimmed === true && typeof draft.cutoutTrim === 'string' && draft.cutoutTrim) {
+      item.cutoutTrim = draft.cutoutTrim;
+      item.cutoutTrimmed = true;
+    } else {
+      delete item.cutoutTrim;
+      delete item.cutoutTrimmed;
+    }
     commit(edit, () => store.save(item), '衣物已保存', item);
   };
 
@@ -540,92 +573,36 @@
   };
 
   window.openFilter = () => {
-    let color = state.color;
-    showPanel('筛选衣物', `<div class="fields">
-      <label>大类<select id="filterCategory"></select></label>
-      <label>小类<select id="filterType"></select></label>
-      <fieldset><legend>颜色</legend><div class="palette" id="filterColor"></div></fieldset>
-      <label class="filter-size-label">尺码
-        <input id="filterSize" list="filterSizeList" maxlength="24" placeholder="全部尺码（可输入自定义值）" autocomplete="off" spellcheck="false">
-        <datalist id="filterSizeList"></datalist>
-      </label>
-      <div id="filterSizeQuick" class="size-quick filter-size-quick" aria-label="衣橱已有尺码"></div>
-      <button id="resetFilter">重置筛选</button>
-    </div>`, '应用筛选', () => {
-      applyFilter(group.value, kind.value, color, sizeField.value);
-      panel.close();
-    });
-    const group = $('#filterCategory'), kind = $('#filterType');
-    const sizeField = $('#filterSize'), sizeList = $('#filterSizeList'), sizeQuick = $('#filterSizeQuick');
-    group.replaceChildren();
-    group.add(new Option('全部衣物', PAGE_ALL));
-    group.add(new Option('我的收藏', PAGE_FAVORITES));
-    for (const top of categoryTree) group.add(new Option(top.name, top.id));
-    group.value = [...group.options].some(option => option.value === state.page) ? state.page : PAGE_ALL;
-    function updateTypes(current) {
-      kind.replaceChildren();
-      kind.add(new Option('全部小类', ''));
-      const key = group.value;
-      if (key !== PAGE_ALL && key !== PAGE_FAVORITES) {
-        const top = topById(key);
-        if (top) for (const child of top.children) kind.add(new Option(child.name, child.id));
-      } else {
-        for (const top of categoryTree) {
-          if (!top.children.length) continue;
-          const optgroup = document.createElement('optgroup');
-          optgroup.label = top.name;
-          for (const child of top.children) optgroup.append(new Option(child.name, child.id));
-          kind.append(optgroup);
+    const mode = state.page === PAGE_OUTFITS ? 'outfits' : (state.page === PAGE_FAVORITES ? 'favorites' : 'wardrobe');
+    if (typeof window.openYixuFilter !== 'function') return;
+    window.openYixuFilter({
+      mode,
+      filter: state,
+      title: mode === 'outfits' ? '筛选搭配' : '筛选衣物',
+      unit: mode === 'outfits' ? '套' : '件',
+      countFn: draft => {
+        if (mode === 'outfits') {
+          const itemMap = new Map(state.items.map(item => [item.id, item]));
+          return state.outfits.filter(outfit => outfitMatchesState(outfit, draft, true, itemMap)).length;
         }
-      }
-      const valid = [...kind.options].some(option => option.value === current);
-      kind.value = valid ? current : '';
-    }
-    group.onchange = () => updateTypes('');
-    updateTypes(state.typeId);
-    const renderColors = () => palette($('#filterColor'), color, value => color = value);
-    renderColors();
-    const sizes = [...new Set(state.items
-      .map(item => typeof item.size === 'string' ? item.size.trim() : '')
-      .filter(Boolean))]
-      .sort((a, b) => a.localeCompare(b, 'zh'));
-    for (const size of sizes) {
-      const option = document.createElement('option');
-      option.value = size;
-      sizeList.append(option);
-    }
-    sizeQuick.replaceChildren(...sizes.map(size => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'size-chip';
-      chip.dataset.size = size;
-      chip.textContent = size;
-      chip.onclick = () => {
-        sizeField.value = size;
-        syncFilterSize();
-      };
-      return chip;
-    }));
-    if (!sizes.length) sizeQuick.hidden = true;
-    sizeField.value = state.size || '';
-    function syncFilterSize() {
-      const current = sizeField.value.trim();
-      for (const chip of sizeQuick.children) {
-        const active = chip.dataset.size === current;
-        chip.classList.toggle('active', active);
-        chip.setAttribute('aria-pressed', String(active));
-      }
-    }
-    sizeField.oninput = syncFilterSize;
-    syncFilterSize();
-    $('#resetFilter').onclick = () => {
-      group.value = PAGE_ALL;
-      updateTypes('');
-      color = '';
-      renderColors();
-      sizeField.value = '';
-      syncFilterSize();
-    };
+        return state.items.filter(item => onPage(item, state.page) && itemFilterMatch(item, { ...draft, query: state.query }, true)).length;
+      },
+      onApply: draft => {
+        state.subIds = draft.subIds;
+        state.colors = draft.colors;
+        state.filterCounts = mode === 'outfits' ? draft.filterCounts : [];
+        if (mode !== 'outfits') state.size = draft.size;
+        if (mode !== 'outfits' && state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES) {
+          const top = topById(state.page);
+          if (top && state.subIds.some(id => {
+            const found = subById(id);
+            return !found || found.top.id !== top.id;
+          })) state.page = PAGE_ALL;
+        }
+        reconcileState();
+        render();
+      },
+    });
   };
 
   window.renderBackupMeta = () => {
