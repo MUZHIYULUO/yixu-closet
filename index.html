@@ -24,8 +24,10 @@
   <script defer src="categories.js"></script>
   <script defer src="outfits.js"></script>
   <script defer src="pwa.js"></script>
-  <script defer src="backup.js"></script>
-  <script defer src="editor.js"></script>
+<script defer src="backup.js"></script>
+<script defer src="editor.js"></script>
+<script defer src="cutout.js"></script>
+<script defer src="wear.js"></script>
 </head>
 <body>
   <section id="iosGuide" class="ios-guide" aria-labelledby="iosGuideTitle">
@@ -182,6 +184,17 @@
             <textarea id="note" rows="3" maxlength="500" placeholder="例如 购买渠道、搭配灵感、洗护提醒…" autocomplete="off" spellcheck="false"></textarea>
             <span class="note-count"><span id="noteCount">0</span>/500</span>
           </label>
+          <details id="careDetails" class="care-details">
+            <summary><span>洗护方式</span><span id="careSummary" class="measure-summary">选填 · 点击展开</span></summary>
+            <div class="care-body">
+              <p class="note measure-tip">常用洗护选项可多选，也可补充洗护备注。</p>
+              <div id="careOptions" class="care-options" role="group" aria-label="常用洗护选项"></div>
+              <label class="note-field">洗护备注 <span class="optional">选填</span>
+                <textarea id="careNote" rows="3" maxlength="500" placeholder="例如 冷水手洗、阴凉处平铺晾干…" autocomplete="off" spellcheck="false"></textarea>
+                <span class="note-count"><span id="careNoteCount">0</span>/500</span>
+              </label>
+            </div>
+          </details>
           <details id="measureDetails" class="measure-details">
             <summary><span>详细尺寸</span><span id="measureSummary" class="measure-summary">选填 · 点击展开</span></summary>
             <div class="measure-body">

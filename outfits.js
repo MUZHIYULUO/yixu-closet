@@ -154,7 +154,7 @@
     el.className = 'outfit-piece';
     el.dataset.itemId = piece.itemId;
     Object.assign(el.style, pieceStyle(piece));
-    el.append(picture(item.photo));
+    el.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
     return el;
   }
 
@@ -201,26 +201,227 @@
 
   /* --------------------------------- 搭配列表页 ------------------------------- */
 
+  let groupDialog = null;
+
+  function renderOutfitGroupBar() {
+    const bar = document.createElement('div');
+    bar.id = 'outfitGroupBar';
+    bar.className = 'outfit-group-bar';
+    const label = document.createElement('span');
+    label.className = 'outfit-group-label';
+    label.textContent = '分组';
+    bar.append(label);
+    const groups = Array.isArray(state.outfitGroups) ? state.outfitGroups : [];
+    const makeChip = (id, text) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'outfit-group-chip' + ((state.outfitGroup || '') === id ? ' active' : '');
+      chip.dataset.groupId = id;
+      chip.textContent = text;
+      chip.setAttribute('aria-pressed', String((state.outfitGroup || '') === id));
+      chip.onclick = () => {
+        if (window.setOutfitGroupFilter) window.setOutfitGroupFilter(id);
+      };
+      return chip;
+    };
+    bar.append(makeChip('', '全部'));
+    for (const group of groups) bar.append(makeChip(group.id, group.name));
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.id = 'outfitManageGroups';
+    manage.className = 'pale-btn outfit-manage-groups';
+    manage.textContent = '管理分组';
+    manage.onclick = () => openOutfitGroupManager();
+    bar.append(manage);
+    return bar;
+  }
+
+  function ensureGroupDialog() {
+    if (groupDialog) return groupDialog;
+    groupDialog = document.createElement('dialog');
+    groupDialog.id = 'outfitGroupDialog';
+    groupDialog.className = 'outfit-group-dialog';
+    groupDialog.setAttribute('aria-labelledby', 'outfitGroupDialogTitle');
+    groupDialog.innerHTML = `
+      <div class="dialog-head"><h2 id="outfitGroupDialogTitle">搭配分组管理</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div>
+      <p class="note">分组可多选归属；删除分组不会删除搭配，只会移除归属。</p>
+      <div class="outfit-group-add-row">
+        <input id="outfitGroupNewName" maxlength="20" placeholder="新分组名称" autocomplete="off">
+        <button type="button" id="outfitGroupAdd" class="primary">添加分组</button>
+      </div>
+      <div id="outfitGroupList" class="outfit-group-list"></div>
+      <p class="error" role="alert"></p>
+      <div class="actions"><button type="button" data-close>完成</button></div>`;
+    document.body.appendChild(groupDialog);
+    groupDialog.querySelectorAll('[data-close]').forEach(btn => { btn.onclick = () => groupDialog.close(); });
+    groupDialog.querySelector('#outfitGroupAdd').onclick = async () => {
+      const input = groupDialog.querySelector('#outfitGroupNewName');
+      const name = input.value.trim();
+      const error = groupDialog.querySelector('.error');
+      error.textContent = '';
+      if (!name) { error.textContent = '请输入分组名称。'; input.focus(); return; }
+      let used = new Set((state.outfitGroups || []).map(group => group.id));
+      let id;
+      do {
+        const tail = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        id = ('group-' + tail).slice(0, 64);
+      } while (used.has(id));
+      await persistGroups([...(state.outfitGroups || []), { id, name }], '分组已添加');
+      if (!error.textContent) input.value = '';
+    };
+    return groupDialog;
+  }
+
+  async function persistGroups(nextGroups, message) {
+    const dialog = ensureGroupDialog();
+    const error = dialog.querySelector('.error');
+    if (error) error.textContent = '';
+    try {
+      await store.saveOutfitGroups(nextGroups);
+      await refresh();
+      renderGroupDialog();
+      if (editorDialog.open && editorState) renderEditorGroupSelector();
+      if (message) toast(message);
+    } catch (e) {
+      if (error) error.textContent = e && e.message ? e.message : '保存分组失败，请重试。';
+    }
+  }
+
+  function renderGroupDialog() {
+    const dialog = ensureGroupDialog();
+    const list = dialog.querySelector('#outfitGroupList');
+    list.replaceChildren();
+    const groups = Array.isArray(state.outfitGroups) ? state.outfitGroups : [];
+    if (!groups.length) {
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = '还没有自定义分组，先在上方输入名称创建。';
+      list.append(note);
+      return;
+    }
+    for (const group of groups) {
+      const row = document.createElement('div');
+      row.className = 'outfit-group-row';
+      row.dataset.groupId = group.id;
+      const input = document.createElement('input');
+      input.className = 'outfit-group-name-input';
+      input.maxLength = 20;
+      input.value = group.name;
+      input.setAttribute('aria-label', '分组名称');
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'pale-btn outfit-group-rename';
+      save.textContent = '改名';
+      save.onclick = () => {
+        const name = input.value.trim();
+        if (!name) {
+          dialog.querySelector('.error').textContent = '分组名称不能为空。';
+          return;
+        }
+        const next = groups.map(item => item.id === group.id ? { ...item, name } : item);
+        persistGroups(next, '分组已改名');
+      };
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'pale-btn danger outfit-group-delete';
+      del.textContent = '删除';
+      del.onclick = async () => {
+        try {
+          await store.removeOutfitGroup(group.id);
+          await refresh();
+          if (editorState) {
+            editorState.draft.groupIds = (editorState.draft.groupIds || []).filter(id => id !== group.id);
+            renderEditorGroupSelector();
+          }
+          renderGroupDialog();
+          toast('分组已删除，搭配已保留');
+        } catch (e) {
+          dialog.querySelector('.error').textContent = e && e.message ? e.message : '删除分组失败，请重试。';
+        }
+      };
+      row.append(input, save, del);
+      list.append(row);
+    }
+  }
+
+  function openOutfitGroupManager() {
+    const dialog = ensureGroupDialog();
+    setDialogError(dialog, '');
+    renderGroupDialog();
+    if (!dialog.open) dialog.showModal();
+  }
+  window.openOutfitGroupManager = openOutfitGroupManager;
+
+  function ensureEditorGroupSelector() {
+    let box = document.getElementById('outfitGroupSelector');
+    if (box) return box;
+    const nameInput = $('#outfitName');
+    const anchor = nameInput ? (nameInput.closest('.outfit-name-label') || nameInput.parentNode) : null;
+    if (!anchor || !anchor.parentNode) return null;
+    box = document.createElement('div');
+    box.id = 'outfitGroupSelector';
+    box.className = 'outfit-group-selector';
+    box.innerHTML = '<span class="outfit-group-title">所属分组（可多选）</span><div id="outfitGroupChips" class="outfit-group-chips"></div>';
+    anchor.after(box);
+    return box;
+  }
+
+  function renderEditorGroupSelector() {
+    if (!editorState) return;
+    const box = ensureEditorGroupSelector();
+    if (!box) return;
+    const chips = box.querySelector('#outfitGroupChips');
+    chips.replaceChildren();
+    const groups = Array.isArray(state.outfitGroups) ? state.outfitGroups : [];
+    if (!groups.length) {
+      const note = document.createElement('span');
+      note.className = 'note';
+      note.textContent = '暂无分组，可在搭配页点「管理分组」创建。';
+      chips.append(note);
+      return;
+    }
+    if (!Array.isArray(editorState.draft.groupIds)) editorState.draft.groupIds = [];
+    for (const group of groups) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'outfit-group-chip' + (editorState.draft.groupIds.includes(group.id) ? ' active' : '');
+      chip.dataset.groupId = group.id;
+      chip.textContent = group.name;
+      chip.setAttribute('aria-pressed', String(editorState.draft.groupIds.includes(group.id)));
+      chip.onclick = () => {
+        if (!editorState) return;
+        const ids = editorState.draft.groupIds || [];
+        const index = ids.indexOf(group.id);
+        if (index >= 0) ids.splice(index, 1);
+        else ids.push(group.id);
+        renderEditorGroupSelector();
+      };
+      chips.append(chip);
+    }
+  }
+
   window.renderOutfitsPage = outfits => {
     const box = $('#outfitsView');
     box.replaceChildren();
+    box.append(renderOutfitGroupBar());
     const list = [...outfits].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'outfits-empty';
       empty.innerHTML = icon('hanger');
       const title = document.createElement('h2');
-      title.textContent = state.query ? '没有符合条件的搭配' : '还没有搭配';
+      title.textContent = (state.query || state.outfitGroup) ? '没有符合条件的搭配' : '还没有搭配';
       const tip = document.createElement('p');
       tip.className = 'note';
-      tip.textContent = state.query ? '换个关键词试试，或新建一套搭配。' : '从衣橱里选几件衣物，自动排版成一套搭配，还能用相册真人穿搭照当封面。';
+      tip.textContent = (state.query || state.outfitGroup) ? '换个关键词/分组试试，或新建一套搭配。' : '从衣橱里选几件衣物，自动排版成一套搭配，还能用相册真人穿搭照当封面。';
       const action = document.createElement('button');
       action.type = 'button';
       action.className = 'primary';
-      action.textContent = state.query ? '清除搜索' : '新建搭配';
+      action.textContent = (state.query || state.outfitGroup) ? '清除筛选' : '新建搭配';
       action.onclick = () => {
-        if (state.query) {
+        if (state.query || state.outfitGroup) {
           state.query = '';
+          state.outfitGroup = '';
           $('#query').value = '';
           render();
         } else {
@@ -270,7 +471,12 @@
     });
     const fit = schema.fitOptions.find(option => option.key === item.fit) || null;
     const note = typeof item.note === 'string' ? item.note : '';
-    if (!size && !filled.length && !fit && !note.trim()) return;
+    const careKeys = Array.isArray(item.care) ? item.care : [];
+    const careLabels = careKeys
+      .map(key => (schema.careOptions || []).find(option => option.key === key))
+      .filter(Boolean);
+    const careNote = typeof item.careNote === 'string' ? item.careNote : '';
+    if (!size && !filled.length && !fit && !note.trim() && !careLabels.length && !careNote.trim()) return;
     const extra = document.createElement('section');
     extra.className = 'detail-extra';
     if (size) {
@@ -332,6 +538,31 @@
       section.append(text);
       extra.append(section);
     }
+    if (careLabels.length || careNote.trim()) {
+      const section = document.createElement('div');
+      section.className = 'detail-care';
+      const heading = document.createElement('h4');
+      heading.textContent = '洗护方式';
+      section.append(heading);
+      if (careLabels.length) {
+        const chips = document.createElement('div');
+        chips.className = 'detail-care-chips';
+        for (const option of careLabels) {
+          const chip = document.createElement('span');
+          chip.className = 'care-chip active detail-care-chip';
+          chip.textContent = option.label;
+          chips.append(chip);
+        }
+        section.append(chips);
+      }
+      if (careNote.trim()) {
+        const p = document.createElement('p');
+        p.className = 'detail-note-text';
+        p.textContent = careNote;
+        section.append(p);
+      }
+      extra.append(section);
+    }
     body.append(extra);
   }
 
@@ -352,7 +583,7 @@
     main.className = 'detail-main';
     const pic = document.createElement('div');
     pic.className = 'detail-picture';
-    pic.append(picture(item.photo));
+    pic.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
     const info = document.createElement('div');
     info.className = 'detail-info';
     const name = document.createElement('h3');
@@ -504,7 +735,7 @@
         button.setAttribute('aria-pressed', String(active));
         const pic = document.createElement('span');
         pic.className = 'pick-pic';
-        pic.append(picture(item.photo));
+        pic.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
         const check = document.createElement('span');
         check.className = 'pick-check';
         check.innerHTML = icon('check');
@@ -801,7 +1032,7 @@
       select.title = '选中「' + item.name + '」';
       const thumb = document.createElement('span');
       thumb.className = 'layer-thumb';
-      thumb.append(picture(item.photo));
+      thumb.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
       const info = document.createElement('span');
       info.className = 'layer-info';
       const name = document.createElement('strong');
@@ -971,6 +1202,7 @@
     if (!copy.id) copy.id = newOutfitId();
     if (!copy.cover) copy.cover = { kind: 'layout' };
     if (!Array.isArray(copy.items)) copy.items = [];
+    if (!Array.isArray(copy.groupIds)) copy.groupIds = [];
     copy.items.forEach(piece => {
       if (!piece || typeof piece !== 'object') return;
       if (piece.opacity === undefined || piece.opacity === null) piece.opacity = 100;
@@ -997,6 +1229,7 @@
     setDialogError(editorDialog, '');
     renderEditorBoard();
     renderEditorCover();
+    renderEditorGroupSelector();
     if (!editorDialog.open) editorDialog.showModal();
   }
   window.openOutfitEditor = openOutfitEditor;
@@ -1341,6 +1574,7 @@
         name,
         items,
         cover: draft.cover,
+        groupIds: Array.isArray(draft.groupIds) ? draft.groupIds.slice() : [],
         createdAt: draft.createdAt,
         updatedAt: Date.now(),
       });
@@ -1452,7 +1686,7 @@
         chip.dataset.itemId = item.id;
         const pic = document.createElement('span');
         pic.className = 'pick-pic';
-        pic.append(picture(item.photo));
+        pic.append(picture(store.itemImage ? store.itemImage(item) : item.photo));
         const name = document.createElement('span');
         name.className = 'pick-name';
         name.textContent = item.name;

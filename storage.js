@@ -22,7 +22,7 @@
  *   photo(file)               -> Promise<string>      把照片压缩成 data URL
  *
  * Item = { id, name, category, type, color, photo, favorite, createdAt,
- *          size?, measurements?, fit?, note? }
+ *          size?, measurements?, fit?, note?, cutout?, care?, careNote? }
  *   衣物仍以「大类名称 + 小类名称」关联分类；改名由 saveCategories 在同一事务内同步衣物。
  *   旧版本数据库或备份里的 season 字段在读取、导入时兼容忽略，新保存与导出不再写入。
  *   1.4.0 新增可选字段（为空时省略，不改变旧衣物形状）：
@@ -47,7 +47,7 @@
  *   搭配不校验 itemId 是否仍存在：衣物被删除后搭配仍保留，界面按缺失处理。
  *
  * 存储说明：
- * - 使用 IndexedDB（库名 yixu-closet，版本 3；仓库 items、meta 与 outfits）。
+ * - 使用 IndexedDB（库名 yixu-closet，版本 3；仓库 items、meta 与 outfits；穿搭日历/分组保存在 meta）。
  * - 仅在首次建库时把 window.wardrobeSamples 写入；之后即使用户清空衣橱，
  *   示例也不会恢复。旧版 v1 数据库升级时保留全部衣物，并补齐内置分类树。
  * - 首次以 1.3.1 读取旧分类库/备份时，只做一次性迁移：
@@ -66,6 +66,8 @@
   const STORE_OUTFITS = 'outfits';
   const META_CATEGORIES = 'categories';
   const META_MIGRATION_HALF_SKIRT = 'migration-1.3.1-half-skirt';
+  const META_OUTFIT_GROUPS = 'outfit-groups';
+  const META_WEARS = 'wears';
 
   const PHOTO_MAX_EDGE = 1440;
   const PHOTO_QUALITY = 0.85;
@@ -86,6 +88,24 @@
   /* ---------------------------- 尺码 / 尺寸 / 备注 ---------------------------- */
   const MAX_ITEM_SIZE = 24;
   const MAX_ITEM_NOTE = 500;
+  const MAX_CARENOTE = 500;
+  const MAX_CUTOUT_DATA_CHARS = 2400000;
+  const MAX_WEAR_NOTE = 300;
+  const MAX_GROUP_NAME = 20;
+  const MAX_WEAR_ITEMS = 60;
+  const CUTOUT_DATA_PATTERN = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+  const WEAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const ITEM_CARE_OPTIONS = [
+    { key: 'handWash', label: '手洗' },
+    { key: 'machineWash', label: '机洗' },
+    { key: 'dryClean', label: '干洗' },
+    { key: 'noBleach', label: '不可漂白' },
+    { key: 'noTumble', label: '不可烘干' },
+    { key: 'lowIron', label: '低温熨烫' },
+    { key: 'hangDry', label: '悬挂晾干' },
+    { key: 'flatDry', label: '平铺晾干' },
+    { key: 'noSoak', label: '不可浸泡' },
+  ];
   const ITEM_MEASUREMENT_FIELDS = [
     { key: 'topLength', label: '衣长' },
     { key: 'shoulder', label: '肩宽' },
@@ -173,6 +193,38 @@
       }
       result.fit = value.fit;
     }
+    if (value.cutout !== undefined && value.cutout !== null) {
+      if (typeof value.cutout !== 'string') throw userError('抠图数据格式不正确。');
+      const cutout = value.cutout.trim();
+      if (cutout) {
+        if (cutout.length > MAX_CUTOUT_DATA_CHARS || !CUTOUT_DATA_PATTERN.test(cutout)) {
+          throw userError('透明抠图数据无效或过大，请重新生成。');
+        }
+        result.cutout = cutout;
+      }
+    }
+    if (value.care !== undefined && value.care !== null) {
+      if (!Array.isArray(value.care)) throw userError('洗护方式格式不正确。');
+      const seen = new Set();
+      const care = [];
+      for (const rawKey of value.care) {
+        if (typeof rawKey !== 'string' || !ITEM_CARE_OPTIONS.some(option => option.key === rawKey)) {
+          throw userError('洗护方式选项无效，请重新选择。');
+        }
+        if (!seen.has(rawKey)) {
+          seen.add(rawKey);
+          care.push(rawKey);
+        }
+      }
+      if (care.length) result.care = care;
+    }
+    if (value.careNote !== undefined && value.careNote !== null) {
+      if (typeof value.careNote !== 'string') throw userError('洗护备注必须是文本。');
+      const careNote = value.careNote.replace(/\r\n?/g, '\n');
+      if (careNote.length > MAX_CARENOTE) throw userError('洗护备注不能超过 ' + MAX_CARENOTE + ' 个字。');
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(careNote)) throw userError('洗护备注包含不可用字符。');
+      if (careNote.trim()) result.careNote = careNote;
+    }
     return result;
   }
 
@@ -183,6 +235,9 @@
     delete clean.note;
     delete clean.measurements;
     delete clean.fit;
+    delete clean.cutout;
+    delete clean.care;
+    delete clean.careNote;
     Object.assign(clean, normalizeItemDetails(value));
     return clean;
   }
@@ -1082,7 +1137,22 @@
     const now = Date.now();
     const createdAt = Number.isSafeInteger(raw.createdAt) ? raw.createdAt : now;
     const updatedAt = Number.isSafeInteger(raw.updatedAt) ? raw.updatedAt : createdAt;
-    return { id: raw.id, name, items, cover, createdAt, updatedAt };
+    const result = { id: raw.id, name, items, cover, createdAt, updatedAt };
+    if (raw.groupIds !== undefined && raw.groupIds !== null) {
+      if (!Array.isArray(raw.groupIds)) throw userError('搭配分组数据格式不正确。');
+      const groups = [];
+      const seenGroups = new Set();
+      for (const gid of raw.groupIds) {
+        if (typeof gid !== 'string' || !ID_PATTERN.test(gid)) throw userError('搭配分组编号无效。');
+        if (!seenGroups.has(gid)) {
+          seenGroups.add(gid);
+          groups.push(gid);
+        }
+      }
+      if (groups.length > 30) throw userError('一套搭配最多属于 30 个分组。');
+      if (groups.length) result.groupIds = groups;
+    }
+    return result;
   }
 
   async function listOutfits() {
@@ -1126,6 +1196,216 @@
     });
   }
 
+  /* ------------------------------ 搭配分组 / 穿搭日历 ------------------------------ */
+
+  function normalizeOutfitGroup(raw) {
+    if (!isPlainObject(raw)) throw userError('搭配分组数据格式不正确。');
+    if (typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) throw userError('搭配分组编号无效。');
+    if (typeof raw.name !== 'string') throw userError('搭配分组名称必须是文本。');
+    const name = raw.name.trim();
+    if (!name) throw userError('搭配分组名称不能为空。');
+    if (name.length > MAX_GROUP_NAME) throw userError('搭配分组名称不能超过 ' + MAX_GROUP_NAME + ' 个字。');
+    if (/[\u0000-\u001f\u007f]/.test(name)) throw userError('搭配分组名称包含不可用字符。');
+    return { id: raw.id, name };
+  }
+
+  function normalizeOutfitGroups(value) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) throw userError('搭配分组数据格式不正确。');
+    if (value.length > 50) throw userError('搭配分组最多 50 个。');
+    const seenIds = new Set();
+    const seenNames = new Set();
+    const groups = [];
+    for (const raw of value) {
+      const group = normalizeOutfitGroup(raw);
+      if (seenIds.has(group.id)) continue;
+      const key = group.name.toLowerCase();
+      if (seenNames.has(key)) throw userError('搭配分组名称不能重复。');
+      seenIds.add(group.id);
+      seenNames.add(key);
+      groups.push(group);
+    }
+    return groups;
+  }
+
+  async function listOutfitGroups() {
+    return transact([STORE_META], 'readonly', (tx, done, fail) => {
+      const request = tx.objectStore(STORE_META).get(META_OUTFIT_GROUPS);
+      request.onsuccess = () => {
+        try {
+          done(normalizeOutfitGroups(request.result && request.result.value));
+        } catch {
+          done([]);
+        }
+      };
+      request.onerror = () => fail(request.error || userError('读取搭配分组失败，请重试。'));
+    });
+  }
+
+  async function saveOutfitGroups(groups) {
+    const normalized = normalizeOutfitGroups(groups);
+    await transact([STORE_META], 'readwrite', (tx, done) => {
+      tx.objectStore(STORE_META).put({ key: META_OUTFIT_GROUPS, value: normalized });
+      done(undefined);
+    });
+    return normalized;
+  }
+
+  async function removeOutfitGroup(groupId) {
+    if (typeof groupId !== 'string' || !ID_PATTERN.test(groupId)) {
+      throw userError('删除搭配分组失败：分组编号无效。');
+    }
+    return transact([STORE_META, STORE_OUTFITS], 'readwrite', (tx, done, fail) => {
+      const metaStore = tx.objectStore(STORE_META);
+      const outfitsStore = tx.objectStore(STORE_OUTFITS);
+      const groupsRequest = metaStore.get(META_OUTFIT_GROUPS);
+      const outfitsRequest = outfitsStore.getAll();
+      let pending = 2;
+      let rawGroups;
+      let rawOutfits;
+      const finish = () => {
+        pending -= 1;
+        if (pending > 0) return;
+        try {
+          const current = normalizeOutfitGroups(rawGroups && rawGroups.value);
+          const groups = current.filter(group => group.id !== groupId);
+          metaStore.put({ key: META_OUTFIT_GROUPS, value: groups });
+          const outfits = Array.isArray(rawOutfits) ? rawOutfits : [];
+          for (const outfit of outfits) {
+            if (!Array.isArray(outfit.groupIds) || !outfit.groupIds.includes(groupId)) continue;
+            const next = { ...outfit, groupIds: outfit.groupIds.filter(id => id !== groupId) };
+            if (!next.groupIds.length) delete next.groupIds;
+            outfitsStore.put(next);
+          }
+          done({ groups });
+        } catch (error) {
+          fail(error);
+        }
+      };
+      groupsRequest.onerror = () => fail(groupsRequest.error);
+      outfitsRequest.onerror = () => fail(outfitsRequest.error);
+      groupsRequest.onsuccess = () => { rawGroups = groupsRequest.result; finish(); };
+      outfitsRequest.onsuccess = () => { rawOutfits = outfitsRequest.result; finish(); };
+    });
+  }
+
+  function isValidLocalDate(value) {
+    if (typeof value !== 'string') return false;
+    const match = WEAR_DATE_PATTERN.exec(value);
+    if (!match) return false;
+    const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+    if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const date = new Date(year, month - 1, day);
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+  }
+
+  function normalizeWear(raw) {
+    if (!isPlainObject(raw)) throw userError('穿搭记录数据格式不正确。');
+    if (typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) throw userError('穿搭记录编号无效。');
+    if (!isValidLocalDate(raw.date)) throw userError('穿搭日期无效，请使用本地日期。');
+    const kind = raw.kind === 'outfit' ? 'outfit' : raw.kind === 'item' ? 'item' : null;
+    if (!kind) throw userError('穿搭记录类型无效。');
+    if (!Array.isArray(raw.items) || !raw.items.length) throw userError('穿搭记录至少需要一件衣物。');
+    if (raw.items.length > MAX_WEAR_ITEMS) throw userError('单次穿搭记录最多 ' + MAX_WEAR_ITEMS + ' 件衣物。');
+    if (kind === 'item' && raw.items.length !== 1) throw userError('单件记录只能包含一件衣物。');
+    const seen = new Set();
+    const items = [];
+    for (const entry of raw.items) {
+      if (!isPlainObject(entry)) throw userError('穿搭记录衣物数据格式不正确。');
+      if (typeof entry.itemId !== 'string' || !entry.itemId.trim() || entry.itemId.length > 80) {
+        throw userError('穿搭记录缺少有效的衣物编号。');
+      }
+      const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+      if (!name || name.length > 40 || /[\u0000-\u001f\u007f]/.test(name)) {
+        throw userError('穿搭记录衣物名称无效。');
+      }
+      if (seen.has(entry.itemId)) continue;
+      seen.add(entry.itemId);
+      items.push({ itemId: entry.itemId, name });
+    }
+    if (!items.length) throw userError('穿搭记录至少需要一件衣物。');
+    const result = { id: raw.id, date: raw.date, kind, items };
+    if (kind === 'outfit') {
+      if (typeof raw.outfitId === 'string' && raw.outfitId.trim()) {
+        if (raw.outfitId.length > 80 || /[\u0000-\u001f\u007f]/.test(raw.outfitId)) throw userError('搭配编号无效。');
+        result.outfitId = raw.outfitId.trim();
+      }
+      if (typeof raw.outfitName === 'string' && raw.outfitName.trim()) {
+        const outfitName = raw.outfitName.trim();
+        if (outfitName.length > 30 || /[\u0000-\u001f\u007f]/.test(outfitName)) throw userError('搭配名称无效。');
+        result.outfitName = outfitName;
+      }
+    }
+    if (raw.note !== undefined && raw.note !== null) {
+      if (typeof raw.note !== 'string') throw userError('穿搭备注必须是文本。');
+      const note = raw.note.replace(/\r\n?/g, '\n');
+      if (note.length > MAX_WEAR_NOTE) throw userError('穿搭备注不能超过 ' + MAX_WEAR_NOTE + ' 个字。');
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(note)) throw userError('穿搭备注包含不可用字符。');
+      if (note.trim()) result.note = note;
+    }
+    const now = Date.now();
+    result.createdAt = Number.isSafeInteger(raw.createdAt) ? raw.createdAt : now;
+    result.updatedAt = Number.isSafeInteger(raw.updatedAt) ? raw.updatedAt : result.createdAt;
+    return result;
+  }
+
+  async function listWears() {
+    return transact([STORE_META], 'readonly', (tx, done, fail) => {
+      const request = tx.objectStore(STORE_META).get(META_WEARS);
+      request.onsuccess = () => {
+        try {
+          const rows = request.result && Array.isArray(request.result.value) ? request.result.value : [];
+          done(rows.map(raw => {
+            try { return normalizeWear(raw); } catch { return raw; }
+          }));
+        } catch (error) { fail(error); }
+      };
+      request.onerror = () => fail(request.error || userError('读取穿搭日历失败，请重试。'));
+    });
+  }
+
+  async function saveWear(wear) {
+    const normalized = normalizeWear(wear);
+    const ids = new Set(normalized.items.map(entry => entry.itemId));
+    await transact([STORE_META], 'readwrite', (tx, done, fail) => {
+      const metaStore = tx.objectStore(STORE_META);
+      const request = metaStore.get(META_WEARS);
+      request.onerror = () => fail(request.error || userError('读取穿搭日历失败，请重试。'));
+      request.onsuccess = () => {
+        try {
+          const rows = request.result && Array.isArray(request.result.value) ? request.result.value : [];
+          for (const row of rows) {
+            if (!row || row.id === normalized.id || row.date !== normalized.date) continue;
+            const existing = Array.isArray(row.items) ? row.items : [];
+            const clash = existing.find(entry => entry && ids.has(entry.itemId));
+            if (clash) {
+              const name = (normalized.items.find(entry => entry.itemId === clash.itemId) || {}).name || clash.name || '该衣物';
+              throw userError('「' + name + '」在 ' + normalized.date + ' 已记录过，同件衣物每天只能记录一次。');
+            }
+          }
+          const next = rows.filter(row => row && row.id !== normalized.id).concat([normalized]);
+          metaStore.put({ key: META_WEARS, value: next });
+          done(undefined);
+        } catch (error) { fail(error); }
+      };
+    });
+    return normalized;
+  }
+
+  async function removeWear(id) {
+    if (typeof id !== 'string' || !id.trim()) throw userError('删除穿搭记录失败：记录编号无效。');
+    await transact([STORE_META], 'readwrite', (tx, done, fail) => {
+      const metaStore = tx.objectStore(STORE_META);
+      const request = metaStore.get(META_WEARS);
+      request.onerror = () => fail(request.error || userError('读取穿搭日历失败，请重试。'));
+      request.onsuccess = () => {
+        const rows = request.result && Array.isArray(request.result.value) ? request.result.value : [];
+        metaStore.put({ key: META_WEARS, value: rows.filter(row => row && row.id !== id) });
+        done(undefined);
+      };
+    });
+  }
+
   /* ------------------------------- 备份导入合并 ------------------------------ */
 
   function validateRestoreItems(items) {
@@ -1143,7 +1423,7 @@
     return rows;
   }
 
-  async function restore(items, incomingCategories, incomingOutfits) {
+  async function restore(items, incomingCategories, incomingOutfits, incomingWears, incomingOutfitGroups) {
     const rows = validateRestoreItems(items);
     const incoming = incomingCategories === undefined || incomingCategories === null
       ? null
@@ -1159,6 +1439,22 @@
         seenOutfits.add(outfit.id);
         outfitRows.push(outfit);
       }
+    }
+    let wearRows = null;
+    if (incomingWears !== undefined && incomingWears !== null) {
+      if (!Array.isArray(incomingWears)) throw userError('备份中的穿搭日历数据格式不正确，无法导入。');
+      const seenWears = new Set();
+      wearRows = [];
+      for (const rawWear of incomingWears) {
+        const wear = normalizeWear(rawWear);
+        if (seenWears.has(wear.id)) continue;
+        seenWears.add(wear.id);
+        wearRows.push(wear);
+      }
+    }
+    let groupRows = null;
+    if (incomingOutfitGroups !== undefined && incomingOutfitGroups !== null) {
+      groupRows = normalizeOutfitGroups(incomingOutfitGroups);
     }
     return transact([STORE_META, STORE_ITEMS, STORE_OUTFITS], 'readwrite', (tx, done, fail) => {
       const metaStore = tx.objectStore(STORE_META);
@@ -1177,9 +1473,15 @@
         itemsRequest.onerror = () => fail(itemsRequest.error || userError('读取衣物失败，请重试。'));
         const outfitsRequest = outfitsStore.getAll();
         outfitsRequest.onerror = () => fail(outfitsRequest.error || userError('读取搭配失败，请重试。'));
-        let pending = 2;
+        const wearsRequest = metaStore.get(META_WEARS);
+        wearsRequest.onerror = () => fail(wearsRequest.error || userError('读取穿搭日历失败，请重试。'));
+        const groupsRequest = metaStore.get(META_OUTFIT_GROUPS);
+        groupsRequest.onerror = () => fail(groupsRequest.error || userError('读取搭配分组失败，请重试。'));
+        let pending = 4;
         let itemsResult;
         let outfitsResult;
+        let wearsResult;
+        let rawGroups;
         const finishLoad = () => {
           pending -= 1;
           if (pending > 0) return;
@@ -1198,6 +1500,37 @@
                 metaStore.put({ key: META_CATEGORIES, value: mergedTree });
               }
             }
+            let currentGroups = [];
+            try {
+              currentGroups = normalizeOutfitGroups(rawGroups && rawGroups.value);
+            } catch {
+              currentGroups = [];
+            }
+            let groups = currentGroups;
+            let addedOutfitGroups = 0;
+            let skippedOutfitGroups = 0;
+            const groupMap = new Map();
+            if (groupRows) {
+              groups = currentGroups.slice();
+              for (const group of groupRows) {
+                const existingById = groups.find(item => item.id === group.id);
+                if (existingById) {
+                  groupMap.set(group.id, existingById.id);
+                  skippedOutfitGroups += 1;
+                  continue;
+                }
+                const existingByName = groups.find(item => item.name.toLowerCase() === group.name.toLowerCase());
+                if (existingByName) {
+                  groupMap.set(group.id, existingByName.id);
+                  skippedOutfitGroups += 1;
+                  continue;
+                }
+                groups.push(group);
+                groupMap.set(group.id, group.id);
+                addedOutfitGroups += 1;
+              }
+              if (addedOutfitGroups > 0) metaStore.put({ key: META_OUTFIT_GROUPS, value: groups });
+            }
             let addedItems = 0;
             let skippedItems = 0;
             for (const item of rows) {
@@ -1213,14 +1546,55 @@
             let skippedOutfits = 0;
             if (outfitRows) {
               for (const outfit of outfitRows) {
-                if (existingOutfitIds.has(outfit.id)) {
+                const nextOutfit = { ...outfit };
+                if (Array.isArray(outfit.groupIds)) {
+                  const mapped = [];
+                  for (const gid of outfit.groupIds) {
+                    const target = groupMap.has(gid) ? groupMap.get(gid) : gid;
+                    if (groups.some(group => group.id === target) && !mapped.includes(target)) mapped.push(target);
+                  }
+                  if (mapped.length) nextOutfit.groupIds = mapped;
+                  else delete nextOutfit.groupIds;
+                }
+                if (existingOutfitIds.has(nextOutfit.id)) {
                   skippedOutfits += 1;
                   continue;
                 }
-                existingOutfitIds.add(outfit.id);
-                outfitsStore.add(outfit);
+                existingOutfitIds.add(nextOutfit.id);
+                outfitsStore.add(nextOutfit);
                 addedOutfits += 1;
               }
+            }
+            let addedWears = 0;
+            let skippedWears = 0;
+            if (wearRows) {
+              const existingWears = wearsResult && Array.isArray(wearsResult.value) ? wearsResult.value : [];
+              const mergedWears = existingWears.slice();
+              const existingWearIds = new Set(existingWears.map(row => row && row.id).filter(Boolean));
+              const usedByDate = new Map();
+              for (const row of existingWears) {
+                if (!row || typeof row.date !== 'string' || !Array.isArray(row.items)) continue;
+                if (!usedByDate.has(row.date)) usedByDate.set(row.date, new Set());
+                for (const item of row.items) if (item && item.itemId) usedByDate.get(row.date).add(item.itemId);
+              }
+              for (const wear of wearRows) {
+                if (existingWearIds.has(wear.id)) {
+                  skippedWears += 1;
+                  continue;
+                }
+                if (!usedByDate.has(wear.date)) usedByDate.set(wear.date, new Set());
+                const used = usedByDate.get(wear.date);
+                const ids = wear.items.map(entry => entry.itemId);
+                if (ids.some(id => used.has(id))) {
+                  skippedWears += 1;
+                  continue;
+                }
+                for (const id of ids) used.add(id);
+                existingWearIds.add(wear.id);
+                mergedWears.push(wear);
+                addedWears += 1;
+              }
+              if (addedWears > 0) metaStore.put({ key: META_WEARS, value: mergedWears });
             }
             done({
               addedItems,
@@ -1228,6 +1602,10 @@
               addedCategories,
               addedOutfits,
               skippedOutfits,
+              addedWears,
+              skippedWears,
+              addedOutfitGroups,
+              skippedOutfitGroups,
               categories: mergedTree,
             });
           } catch (error) {
@@ -1240,6 +1618,14 @@
         };
         outfitsRequest.onsuccess = () => {
           outfitsResult = outfitsRequest.result;
+          finishLoad();
+        };
+        wearsRequest.onsuccess = () => {
+          wearsResult = wearsRequest.result;
+          finishLoad();
+        };
+        groupsRequest.onsuccess = () => {
+          rawGroups = groupsRequest.result;
           finishLoad();
         };
       };
@@ -1339,12 +1725,29 @@
     saveOutfit,
     removeOutfit,
     normalizeOutfit,
+    listOutfitGroups,
+    saveOutfitGroups,
+    removeOutfitGroup,
+    normalizeOutfitGroups,
+    listWears,
+    saveWear,
+    removeWear,
+    normalizeWear,
+    itemImage(item) {
+      if (!item || typeof item !== 'object') return '';
+      return typeof item.cutout === 'string' && item.cutout ? item.cutout : (typeof item.photo === 'string' ? item.photo : '');
+    },
     photo,
     itemDetailSchema: {
       maxSize: MAX_ITEM_SIZE,
       maxNote: MAX_ITEM_NOTE,
+      maxCareNote: MAX_CARENOTE,
+      maxCutoutChars: MAX_CUTOUT_DATA_CHARS,
+      maxWearNote: MAX_WEAR_NOTE,
+      maxGroupName: MAX_GROUP_NAME,
       measurementFields: ITEM_MEASUREMENT_FIELDS,
       fitOptions: ITEM_FIT_OPTIONS,
+      careOptions: ITEM_CARE_OPTIONS,
       sizeGroups: ITEM_SIZE_GROUPS,
     },
     detectItemSizeGroup,

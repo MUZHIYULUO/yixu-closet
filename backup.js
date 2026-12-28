@@ -64,7 +64,7 @@
         Object.prototype.hasOwnProperty.call(LEGACY_TYPES, category) &&
         LEGACY_TYPES[category].includes(type)));
       const migrated = store.migrateHalfSkirtBackup(null, rows);
-      return {version: 1, rows: migrated.rows, categories: null, outfits: []};
+      return {version: 1, rows: migrated.rows, categories: null, outfits: [], outfitGroups: [], wears: []};
     }
     if (archive.format === FORMAT_V2 || archive.format === FORMAT_V3) {
       if (!Array.isArray(archive.items) || archive.items.length > MAX_BACKUP_ITEMS) throw invalid();
@@ -86,12 +86,23 @@
         if (!Array.isArray(archive.outfits) || archive.outfits.length > MAX_BACKUP_OUTFITS) throw invalid();
         outfits = archive.outfits.map(outfit => store.normalizeOutfit(outfit));
       }
+      let outfitGroups = [];
+      if (archive.format === FORMAT_V3 && archive.outfitGroups !== undefined) {
+        outfitGroups = store.normalizeOutfitGroups(archive.outfitGroups);
+      }
+      let wears = [];
+      if (archive.format === FORMAT_V3 && archive.wears !== undefined) {
+        if (!Array.isArray(archive.wears) || archive.wears.length > 5000) throw invalid();
+        wears = archive.wears.map(wear => store.normalizeWear(wear));
+      }
       const migrated = store.migrateHalfSkirtBackup(categories, rows);
       return {
         version: archive.format === FORMAT_V3 ? 3 : 2,
         rows: migrated.rows,
         categories: migrated.categories,
         outfits,
+        outfitGroups,
+        wears,
       };
     }
     throw invalid();
@@ -159,10 +170,12 @@
       }
     }
 
-    $('#exportData').onclick = () => {
+    $('#exportData').onclick = async () => {
       try {
         if (!Array.isArray(categoryTree)) throw new Error('export');
         const outfits = Array.isArray(state.outfits) ? state.outfits : [];
+        const outfitGroups = store.listOutfitGroups ? await store.listOutfitGroups() : [];
+        const wears = store.listWears ? await store.listWears() : [];
         const filename = localFilename();
         const native = window.YixuNative;
         const parts = [];
@@ -185,7 +198,11 @@
           if (i) write(',');
           write(JSON.stringify(row));
         });
-        write(']}');
+        write('],"outfitGroups":');
+        write(JSON.stringify(outfitGroups));
+        write(',"wears":');
+        write(JSON.stringify(wears));
+        write('}');
         if (native) {
           window.onBackupResult = success => {
             if (success) markBackupDone(filename);
@@ -275,6 +292,24 @@
           existingOutfits.add(outfit.id);
           return true;
         });
+        const [currentGroups, currentWears] = await Promise.all([
+          store.listOutfitGroups ? store.listOutfitGroups() : Promise.resolve([]),
+          store.listWears ? store.listWears() : Promise.resolve([]),
+        ]);
+        const existingGroupIds = new Set(currentGroups.map(group => group.id));
+        const existingGroupNames = new Set(currentGroups.map(group => group.name.toLowerCase()));
+        const outfitGroups = (parsed.outfitGroups || []).filter(group => {
+          if (existingGroupIds.has(group.id) || existingGroupNames.has(group.name.toLowerCase())) return false;
+          existingGroupIds.add(group.id);
+          existingGroupNames.add(group.name.toLowerCase());
+          return true;
+        });
+        const existingWearIds = new Set(currentWears.map(wear => wear.id));
+        const wears = (parsed.wears || []).filter(wear => {
+          if (existingWearIds.has(wear.id)) return false;
+          existingWearIds.add(wear.id);
+          return true;
+        });
         const incoming = parsed.version >= 2
           ? parsed.categories
           : (rows.length ? store.legacyCategoriesFromItems(rows) : null);
@@ -282,7 +317,7 @@
           ? store.mergeCategoryTrees(categoryTree, incoming)
           : {tree: categoryTree, added: 0};
         const addedCategories = preview.added;
-        if (!rows.length && !addedCategories && !outfits.length) {
+        if (!rows.length && !addedCategories && !outfits.length && !outfitGroups.length && !wears.length) {
           status.textContent = '没有需要补充的衣物、分类或搭配。已有内容会保留。';
           return;
         }
@@ -302,12 +337,20 @@
           html += '<p>将添加 ' + outfits.length + ' 套搭配（含布局与封面），跳过 ' +
             (parsed.outfits.length - outfits.length) + ' 套重复记录。本机已有的搭配不会被覆盖或删除。</p>';
         }
+        if (outfitGroups.length) {
+          html += '<p>将补充 ' + outfitGroups.length + ' 个搭配分组，不会覆盖本机已有分组与搭配。</p>';
+        }
+        if (wears.length) {
+          html += '<p>将补充 ' + wears.length + ' 条穿搭日历记录；已有或同日同衣物冲突的记录会跳过。</p>';
+        }
         let message = '';
         if (rows.length) message += '已导入 ' + rows.length + ' 件衣物';
         if (addedCategories) message += (message ? '，' : '已') + '补充 ' + addedCategories + ' 个分类';
         if (outfits.length) message += (message ? '，' : '已') + '导入 ' + outfits.length + ' 套搭配';
+        if (outfitGroups.length) message += (message ? '，' : '已') + '补充 ' + outfitGroups.length + ' 个分组';
+        if (wears.length) message += (message ? '，' : '已') + '导入 ' + wears.length + ' 条穿搭记录';
         showPanel('导入衣橱备份？', html, '确认导入', () => commit($('#panel'), async () => {
-          const result = await store.restore(rows, incoming, outfits);
+          const result = await store.restore(rows, incoming, outfits, parsed.wears || [], parsed.outfitGroups || []);
           reset();
           await window.reloadCategories(result.categories);
         }, message));

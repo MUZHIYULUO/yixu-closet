@@ -121,7 +121,7 @@ function picture(photo) {
 }
 
 let categoryTree = [];
-const state = {items:[], outfits:[], page:PAGE_ALL, typeId:'', color:'', size:'', query:''};
+const state = {items:[], outfits:[], outfitGroups:[], outfitGroup:'', page:PAGE_ALL, typeId:'', color:'', size:'', query:''};
 let toastTimer;
 function toast(message) {
   clearTimeout(toastTimer);
@@ -179,11 +179,12 @@ function reconcileState() {
     state.typeId = '';
   }
   if (state.color && !Object.prototype.hasOwnProperty.call(colors, state.color)) state.color = '';
+  if (state.outfitGroup && !state.outfitGroups.some(group => group.id === state.outfitGroup)) state.outfitGroup = '';
 }
 function reset(page) {
   Object.assign(state,{
     page: page || PAGE_ALL,
-    typeId:'', color:'', size:'', query:''
+    typeId:'', color:'', size:'', query:'', outfitGroup:''
   });
   reconcileState();
   $('#query').value='';
@@ -285,7 +286,8 @@ function matches(item) {
   if (state.color && item.color!==state.color) return false;
   if (state.size && (typeof item.size === 'string' ? item.size.trim() : '') !== state.size) return false;
   if (state.query) {
-    const haystack=[item.name,item.category,item.type,item.color,item.note || ''].join(' ').toLowerCase();
+    const careLabels=(item.care||[]).map(key=>{const found=(window.wardrobeStore.itemDetailSchema?.careOptions||[]).find(option=>option.key===key);return found?found.label:'';});
+    const haystack=[item.name,item.category,item.type,item.color,item.note || '',item.careNote || '',...careLabels].join(' ').toLowerCase();
     if (!haystack.includes(state.query.toLowerCase().trim())) return false;
   }
   return true;
@@ -296,7 +298,7 @@ function card(item) {
   const open=button('',null,()=>window.openItemDetail(item));
   open.className='open';
   open.innerHTML='<span class="picture"></span><span class="info"><strong></strong><span class="meta"></span><i class="swatch"></i></span>';
-  open.firstChild.append(picture(item.photo));
+  open.firstChild.append(picture(window.wardrobeStore.itemImage ? window.wardrobeStore.itemImage(item) : item.photo));
   open.querySelector('strong').textContent=item.name;
   open.querySelector('.meta').textContent=item.category+' · '+item.type;
   const swatch=open.querySelector('.swatch');
@@ -338,7 +340,7 @@ function render() {
   reconcileState();
   const outfitsPage=state.page===PAGE_OUTFITS;
   const outfitsQuery=state.query.toLowerCase().trim();
-  const visibleOutfits=state.outfits.filter(outfit=>!outfitsQuery||outfit.name.toLowerCase().includes(outfitsQuery));
+  const visibleOutfits=state.outfits.filter(outfit=>(!outfitsQuery||outfit.name.toLowerCase().includes(outfitsQuery)) && (!state.outfitGroup||(outfit.groupIds||[]).includes(state.outfitGroup)));
   const items=state.items.filter(matches);
   const sort=$('#sort').selectedIndex;
   items.sort((a,b)=>sort===2 ? a.name.localeCompare(b.name,'zh') : (sort===0?-1:1)*(a.createdAt-b.createdAt));
@@ -424,12 +426,14 @@ function render() {
   }
 }
 async function refresh(revealItem) {
-  const [items, outfits]=await Promise.all([
+  const [items, outfits, outfitGroups]=await Promise.all([
     window.wardrobeStore.list(),
-    window.wardrobeStore.listOutfits?window.wardrobeStore.listOutfits():Promise.resolve([])
+    window.wardrobeStore.listOutfits?window.wardrobeStore.listOutfits():Promise.resolve([]),
+    window.wardrobeStore.listOutfitGroups?window.wardrobeStore.listOutfitGroups():Promise.resolve([])
   ]);
   state.items=items;
   state.outfits=outfits;
+  state.outfitGroups=Array.isArray(outfitGroups)?outfitGroups:[];
   reconcileState();
   if(revealItem) {
     if(!matches(revealItem)) reset(onPage(revealItem,state.page)?state.page:PAGE_ALL);
@@ -439,17 +443,20 @@ async function refresh(revealItem) {
 }
 async function reloadCategories(tree) {
   categoryTree=tree || await window.wardrobeStore.categories();
-  const [items, outfits]=await Promise.all([
+  const [items, outfits, outfitGroups]=await Promise.all([
     window.wardrobeStore.list(),
-    window.wardrobeStore.listOutfits?window.wardrobeStore.listOutfits():Promise.resolve([])
+    window.wardrobeStore.listOutfits?window.wardrobeStore.listOutfits():Promise.resolve([]),
+    window.wardrobeStore.listOutfitGroups?window.wardrobeStore.listOutfitGroups():Promise.resolve([])
   ]);
   state.items=items;
   state.outfits=outfits;
+  state.outfitGroups=Array.isArray(outfitGroups)?outfitGroups:[];
   reconcileState();
   buildNav();
   render();
 }
 window.reloadCategories = reloadCategories;
+window.setOutfitGroupFilter = id => { state.outfitGroup = id || ''; render(); };
 
 $('#query').oninput=e=>{state.query=e.target.value;render()};
 $('#add').onclick=()=>{

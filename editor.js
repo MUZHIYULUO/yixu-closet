@@ -8,6 +8,8 @@
   const measureDetails = $('#measureDetails'), measureSummary = $('#measureSummary');
   const measureFields = $('#measureFields'), moreMeasures = $('#moreMeasures'), moreMeasureFields = $('#moreMeasureFields');
   const fitOptions = $('#fitOptions');
+  const careDetails = $('#careDetails'), careSummary = $('#careSummary'), careOptions = $('#careOptions');
+  const careNoteInput = $('#careNote'), careNoteCount = $('#careNoteCount');
   const detailSchema = store.itemDetailSchema;
   const submit = $('#form button[type=submit]');
   let draft;
@@ -124,6 +126,10 @@
       draft.measurements = {};
     }
     if (typeof draft.fit !== 'string') draft.fit = '';
+    if (typeof draft.cutout !== 'string') draft.cutout = '';
+    if (!Array.isArray(draft.care)) draft.care = [];
+    draft.care = draft.care.filter(key => detailSchema.careOptions.some(option => option.key === key));
+    if (typeof draft.careNote !== 'string') draft.careNote = '';
   }
 
   function updateNoteCount() {
@@ -131,6 +137,44 @@
     const length = noteInput.value.length;
     noteCount.textContent = String(length);
     if (noteCount.parentElement) noteCount.parentElement.classList.toggle('near-limit', length >= 450);
+  }
+
+  function updateCareNoteCount() {
+    if (!careNoteInput || !careNoteCount) return;
+    const length = careNoteInput.value.length;
+    careNoteCount.textContent = String(length);
+    if (careNoteCount.parentElement) careNoteCount.parentElement.classList.toggle('near-limit', length >= 450);
+  }
+
+  function updateCareSummary() {
+    if (!draft || !careSummary) return;
+    const count = (draft.care || []).length + ((draft.careNote || '').trim() ? 1 : 0);
+    careSummary.textContent = count ? '已填写 ' + count + ' 项' : '选填 · 点击展开';
+    if (careDetails) careDetails.classList.toggle('has-values', count > 0);
+  }
+
+  function renderCareOptions() {
+    if (!careOptions || !draft) return;
+    careOptions.replaceChildren();
+    for (const option of detailSchema.careOptions) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'care-chip';
+      chip.dataset.care = option.key;
+      chip.textContent = option.label;
+      const active = draft.care.includes(option.key);
+      chip.classList.toggle('active', active);
+      chip.setAttribute('aria-pressed', String(active));
+      chip.onclick = () => {
+        if (!draft) return;
+        const index = draft.care.indexOf(option.key);
+        if (index >= 0) draft.care.splice(index, 1);
+        else draft.care.push(option.key);
+        renderCareOptions();
+        updateCareSummary();
+      };
+      careOptions.append(chip);
+    }
   }
 
   function syncSizeChips() {
@@ -269,13 +313,32 @@
   }
 
   function showPhoto() {
-    if (draft.photo) preview.replaceChildren(picture(draft.photo));
+    const cutout = typeof draft.cutout === 'string' ? draft.cutout : '';
+    if (draft.photo) preview.replaceChildren(picture(cutout || draft.photo));
     else preview.innerHTML = icon('upload') + '<span>选择照片</span>';
     $('#photoNote').textContent = draft.photo
-      ? (draft.photo.startsWith('sample:') ? '示例衣物 · 点击更换照片' : '点击更换照片')
+      ? (draft.photo.startsWith('sample:') ? '示例衣物 · 点击更换照片' : (cutout ? '已抠图 · 原图保留，点击更换照片' : '点击更换照片'))
       : (window.YixuNative || (window.__yixuIOS && window.__yixuIOS.ios)
         ? '从相册选择或拍照'
         : '也可以拖入一张衣物照片');
+  }
+
+  function updateCutoutUi() {
+    if (window.YixuCutout) window.YixuCutout.update();
+  }
+
+  function bindCutout() {
+    if (!window.YixuCutout) return;
+    window.YixuCutout.bind({
+      getPhoto: () => (draft ? draft.photo || '' : ''),
+      getCutout: () => (draft ? draft.cutout || '' : ''),
+      setCutout: value => {
+        if (!draft) return;
+        draft.cutout = value || '';
+        showPhoto();
+        updateCutoutUi();
+      },
+    });
   }
 
   async function choose(files) {
@@ -287,12 +350,14 @@
     $('#photoNote').textContent = '正在处理照片…';
     try {
       current.photo = await store.photo(files[0]);
+      current.cutout = '';
     } catch (e) {
       if (draft === current) error(edit, e.message || '无法处理这张图片，请换一张');
     } finally {
       if (draft === current) {
         submit.disabled = false;
         showPhoto();
+        updateCutoutUi();
       }
     }
   }
@@ -345,6 +410,14 @@
     if (draft) draft.note = noteInput.value;
     updateNoteCount();
   });
+  if (careNoteInput) careNoteInput.addEventListener('input', () => {
+    if (careNoteInput.value.length > detailSchema.maxCareNote) {
+      careNoteInput.value = careNoteInput.value.slice(0, detailSchema.maxCareNote);
+    }
+    if (draft) draft.careNote = careNoteInput.value;
+    updateCareNoteCount();
+    updateCareSummary();
+  });
   if (moreMeasures) {
     moreMeasures.addEventListener('toggle', () => {
       moreMeasuresOpen = moreMeasures.open;
@@ -375,13 +448,14 @@
       if (item.measurements && typeof item.measurements === 'object' && !Array.isArray(item.measurements)) {
         draft.measurements = { ...item.measurements };
       }
+      if (Array.isArray(item.care)) draft.care = item.care.slice();
     } else {
       draft = {
         id: crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join(''),
         createdAt: Date.now(), favorite: state.page === PAGE_FAVORITES,
         name: '', photo: '',
         category: defaultCategory, type: defaultType, color: state.color,
-        size: '', note: '', measurements: {}, fit: ''
+        size: '', note: '', measurements: {}, fit: '', cutout: '', care: [], careNote: ''
       };
     }
     if ('season' in draft) delete draft.season;
@@ -394,13 +468,20 @@
     sizeInput.value = draft.size || '';
     noteInput.value = draft.note || '';
     updateNoteCount();
+    if (careNoteInput) careNoteInput.value = draft.careNote || '';
+    updateCareNoteCount();
+    renderCareOptions();
+    if (careDetails) careDetails.open = Boolean(item && (draft.care.length || draft.careNote.trim()));
+    updateCareSummary();
     measureDetails.open = false;
     moreMeasures.open = false;
     moreMeasuresOpen = false;
     $('#delete').hidden = !item;
     submit.disabled = false;
     preview.classList.remove('drag');
+    bindCutout();
     showPhoto();
+    updateCutoutUi();
     options(category, topNames(), draft.category);
     options(type, childNames(draft.category), draft.type);
     palette($('#color'), draft.color, value => draft.color = value);
@@ -429,7 +510,10 @@
       size: sizeInput.value,
       note: noteInput.value,
       measurements: { ...(draft.measurements || {}) },
-      fit: draft.fit || ''
+      fit: draft.fit || '',
+      cutout: draft.cutout || '',
+      care: Array.isArray(draft.care) ? draft.care.slice() : [],
+      careNote: careNoteInput ? careNoteInput.value : ''
     };
     commit(edit, () => store.save(item), '衣物已保存', item);
   };

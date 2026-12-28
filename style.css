@@ -1364,3 +1364,151 @@ html[data-ios-mode="other"] #outfitName { font-size: 16px; }
   .detail-size { font-size: 15px; }
   .detail-note-text { font-size: 15px; }
 }
+
+/* 1.5.0：抠图、洗护、穿搭日历、搭配分组、闲置 */
+.cutout-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; justify-content: center; }
+.cutout-tools .pale-btn { min-height: 36px; padding: 0 12px; border-radius: 18px; background: var(--soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.cutout-dialog, .wear-dialog, .wear-picker-dialog, .wear-edit-dialog, .outfit-group-dialog {
+  width: min(94vw, 720px); max-height: 88vh; overflow-y: auto; border-radius: 24px; padding: 18px;
+}
+.cutout-dialog .dialog-head, .wear-dialog .dialog-head, .wear-picker-dialog .dialog-head,
+.wear-edit-dialog .dialog-head, .outfit-group-dialog .dialog-head { margin-bottom: 10px; }
+.cutout-tip { margin: 0 0 8px; }
+.cutout-stage {
+  display: flex; align-items: center; justify-content: center; padding: 12px; border-radius: 16px;
+  border: 1px solid var(--line); overflow: auto; max-height: 48vh;
+  background-color: #f4f1ea;
+  background-image: linear-gradient(45deg, rgba(0,0,0,.06) 25%, transparent 25%, transparent 75%, rgba(0,0,0,.06) 75%),
+    linear-gradient(45deg, rgba(0,0,0,.06) 25%, transparent 25%, transparent 75%, rgba(0,0,0,.06) 75%);
+  background-size: 22px 22px; background-position: 0 0, 11px 11px;
+}
+#cutoutCanvas { display: block; touch-action: none; border-radius: 10px; cursor: crosshair; max-width: 100%; }
+.cutout-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; }
+.cutout-toolbar .pale-btn { min-height: 38px; padding: 0 12px; border-radius: 19px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+.cutout-toolbar .pale-btn:disabled { opacity: .45; }
+.cutout-modes { display: inline-flex; gap: 4px; padding: 3px; border-radius: 20px; background: var(--soft); }
+.cutout-modes button { min-height: 32px; padding: 0 12px; border-radius: 16px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.cutout-modes button.active { background: var(--accent); color: var(--accent-ink); }
+.cutout-brush { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.cutout-brush input { width: 110px; accent-color: var(--accent); }
+.cutout-hint { margin: 6px 0 4px; min-height: 18px; }
+.care-details {
+  border: 1px solid var(--line); border-radius: 15px; background: var(--surface); overflow: hidden;
+}
+.care-details > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
+  cursor: pointer; list-style: none; font-size: 15px; font-weight: 600; color: var(--ink);
+}
+.care-details > summary::-webkit-details-marker { display: none; }
+.care-details > summary::after { content: '›'; color: var(--muted); font-size: 18px; transition: transform .15s; margin-left: 4px; }
+.care-details[open] > summary::after { transform: rotate(90deg); }
+.care-details .measure-summary { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 400; }
+.care-body { padding: 0 12px 12px; display: grid; gap: 10px; }
+.care-options, .fit-options, .outfit-group-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.care-chip {
+  min-height: 34px; padding: 4px 12px; border-radius: 17px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 500;
+}
+.care-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.detail-care { padding: 12px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.detail-care h4 { margin: 0 0 7px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.detail-care-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.detail-care-chip { min-height: 28px; padding: 2px 10px; font-size: 12px; }
+.detail-care .detail-note-text { margin: 0; }
+.outfit-group-bar {
+  display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 2px 0 12px;
+  scrollbar-width: none;
+}
+.outfit-group-bar::-webkit-scrollbar { display: none; }
+.outfit-group-label { flex: none; font-size: 12px; color: var(--muted); font-weight: 600; }
+.outfit-group-chip {
+  flex: none; min-height: 34px; padding: 0 13px; border-radius: 17px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+.outfit-group-chip.active { background: var(--soft); color: var(--accent); border-color: transparent; font-weight: 700; }
+.outfit-manage-groups { flex: none; min-height: 34px; padding: 0 12px; border-radius: 17px; font-size: 12px; color: var(--accent); background: var(--soft); font-weight: 600; }
+.outfit-group-selector { margin: -3px 0 10px; display: grid; gap: 6px; }
+.outfit-group-title { font-size: 13px; color: var(--muted); font-weight: 600; }
+.outfit-group-add-row { display: flex; gap: 8px; margin: 10px 0; }
+.outfit-group-add-row input { flex: 1; min-width: 0; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 16px; }
+.outfit-group-add-row button { min-height: 42px; padding: 0 14px; border-radius: 21px; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.outfit-group-list { display: grid; gap: 8px; }
+.outfit-group-row { display: flex; align-items: center; gap: 6px; padding: 7px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.outfit-group-name-input { flex: 1; min-width: 0; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); font-size: 16px; }
+.outfit-group-row button { flex: none; min-height: 36px; padding: 0 10px; border-radius: 18px; font-size: 13px; font-weight: 600; background: var(--soft); color: var(--accent); }
+.outfit-group-row button.danger { background: transparent; color: var(--danger); border: 1px solid var(--line); }
+.wear-tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 20px; background: var(--soft); margin-bottom: 12px; }
+.wear-tab { min-height: 36px; padding: 0 18px; border-radius: 17px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.wear-tab.active { background: var(--accent); color: var(--accent-ink); }
+.wear-month-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.wear-month-bar strong { font-size: 16px; min-width: 94px; text-align: center; }
+.wear-month-bar .icon-btn { width: 34px; height: 34px; border-radius: 50%; background: var(--soft); color: var(--accent); font-size: 20px; }
+.wear-month-bar #wearToday { margin-left: auto; min-height: 32px; padding: 0 12px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; }
+.wear-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.wear-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.wear-day-blank { min-height: 42px; }
+.wear-day {
+  position: relative; min-height: 42px; border-radius: 12px; background: var(--surface);
+  border: 1px solid transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 14px; color: var(--ink); font-weight: 500;
+}
+.wear-day.today { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.wear-day.selected { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.wear-day-dot { font-size: 9px; line-height: 1; padding: 1px 4px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); min-width: 14px; }
+.wear-day.selected .wear-day-dot { background: var(--accent-ink); color: var(--accent); }
+.wear-day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 6px; }
+.wear-day-head strong { font-size: 15px; }
+.wear-day-head input[type="date"] { min-height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 14px; max-width: 160px; }
+.wear-day-head .note { margin-left: auto; }
+.wear-day-list { display: grid; gap: 8px; max-height: 200px; overflow-y: auto; }
+.wear-day-empty { padding: 12px; text-align: center; background: var(--surface); border-radius: 13px; }
+.wear-entry { padding: 10px 11px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); cursor: pointer; }
+.wear-entry-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.wear-entry-kind { flex: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); }
+.wear-entry-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.wear-entry-note { margin: 5px 0 0; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wear-entry-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+.wear-entry-actions button { min-height: 30px; padding: 0 10px; border-radius: 15px; font-size: 12px; font-weight: 600; background: var(--surface); color: var(--accent); }
+.wear-entry-actions button.danger { color: var(--danger); }
+.wear-day-actions { display: flex; gap: 8px; margin-top: 10px; }
+.wear-day-actions button { flex: 1; min-height: 42px; border-radius: 21px; font-size: 14px; font-weight: 600; }
+.wear-day-actions #wearAddItem { background: var(--accent); color: var(--accent-ink); }
+.wear-day-actions #wearAddOutfit { background: var(--soft); color: var(--accent); }
+.wear-pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; max-height: 52vh; overflow-y: auto; padding: 2px; }
+.wear-pick-item, .wear-pick-outfit {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font-size: 13px; min-height: 44px;
+}
+.wear-pick-item strong, .wear-pick-outfit strong { font-size: 13px; overflow-wrap: anywhere; }
+.wear-pick-item small, .wear-pick-outfit small { color: var(--muted); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.wear-pick-pic { width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--soft); display: flex; align-items: center; justify-content: center; }
+.wear-pick-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.wear-idle-setting { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.wear-idle-setting input { width: 82px; min-height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-size: 16px; text-align: center; }
+.wear-idle-pane h3 { margin: 14px 0 6px; font-size: 15px; }
+.wear-item-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.wear-idle-item { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 13px; background: var(--surface); border: 1px solid var(--line); cursor: pointer; }
+.wear-idle-item .wear-pick-pic { width: 46px; height: 46px; flex: none; aspect-ratio: auto; border-radius: 9px; }
+.wear-idle-info { min-width: 0; display: grid; gap: 2px; }
+.wear-idle-info strong { font-size: 13px; overflow-wrap: anywhere; }
+.wear-idle-info small { font-size: 11px; color: var(--muted); }
+.wear-empty { grid-column: 1 / -1; }
+.wear-edit-items { display: grid; gap: 6px; }
+.wear-edit-label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.wear-edit-item-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.wear-edit-item { display: inline-flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border-radius: 16px; background: var(--soft); color: var(--accent); font-size: 13px; font-weight: 500; }
+.wear-edit-remove { width: 24px; height: 24px; border-radius: 50%; background: var(--surface); color: var(--danger); font-size: 15px; line-height: 1; }
+.wear-settings-row { margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.wear-settings-row h3 { margin: 0; }
+.wear-setting-label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.wear-setting-label input { width: 82px; min-height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-size: 16px; text-align: center; }
+.wear-settings-row .pale-btn { justify-self: start; min-height: 38px; padding: 0 14px; border-radius: 19px; background: var(--soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+@media (max-width: 880px) {
+  .cutout-dialog, .wear-dialog, .wear-picker-dialog, .wear-edit-dialog, .outfit-group-dialog { width: 100vw; max-width: 100vw; max-height: 92vh; border-radius: 22px 22px 0 0; padding: 14px; }
+  .cutout-stage { max-height: 40vh; }
+  .wear-day { min-height: 46px; border-radius: 13px; }
+  .wear-pick-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wear-item-grid { grid-template-columns: 1fr; }
+  .wear-pick-item, .wear-pick-outfit { min-height: 48px; }
+  .wear-day-actions button { min-height: 46px; }
+}
