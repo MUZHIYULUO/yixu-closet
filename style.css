@@ -1910,3 +1910,43 @@ main.outfits-page #quick, #quick[hidden] { display: none !important; }
   .wear-day-head { grid-template-columns: minmax(0, 1fr) 128px auto; gap: 4px; }
   .wear-day-head input[type="date"] { width: 128px; padding-left: 5px; font-size: 11.5px; }
 }
+
+/* 1.6.2：日历与设置为同级主页面，底部五导航固定，主页面无弹窗/遮罩/关闭X */
+.main-page[hidden] { display: none !important; }
+main.calendar-page #quick,
+main.settings-page #quick,
+main.calendar-page #installBar,
+main.settings-page #installBar { display: none !important; }
+main.calendar-page header .search,
+main.calendar-page header .head-actions,
+main.calendar-page #count,
+main.settings-page header .search,
+main.settings-page header .head-actions,
+main.settings-page #count { display: none !important; }
+main.calendar-page header,
+main.settings-page header { margin-bottom: 2px; }
+#calendarPage, #settingsPage { display: block; min-width: 0; }
+#calendarPage .wear-tabs { margin: 0 0 8px; padding: 3px; align-self: auto; }
+#calendarPage #wearCalendarPane:not([hidden]),
+#calendarPage #wearIdlePane:not([hidden]) {
+  flex: none; min-height: 0; max-height: none; overflow: visible;
+  touch-action: auto; padding: 0 0 8px;
+}
+#calendarPage .wear-day-list { gap: 10px; }
+#settingsPage { max-width: 760px; padding-bottom: 6px; }
+#settingsPage h3 { font-size: 15px; font-weight: 700; color: var(--ink); margin: 18px 0 8px; }
+#settingsPage p { line-height: 1.8; color: var(--muted); margin: 10px 0; overflow-wrap: anywhere; }
+#settingsPage #backupStatus:empty { display: none; }
+#settingsPage button.danger { justify-self: start; padding: 5px 0; color: var(--danger); background: transparent; }
+#settingsPage .backup-tools + h3 { margin-top: 20px; }
+#settingsPage #installInfo { padding-bottom: 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+#settingsPage #installInfo h3 { margin-top: 0; }
+#settingsPage #installInfo .primary { height: 40px; padding-inline: 18px; margin-top: 8px; }
+#settingsPage #androidUpdateSection h3 { margin-top: 0; }
+#settingsPage .wear-settings-row { margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+#settingsPage .wear-settings-row h3 { margin: 0; }
+@media (max-width: 880px) {
+  main { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+  .bottom-nav { z-index: 3; }
+  .bnav-btn { min-width: 0; padding: 0 2px; }
+}

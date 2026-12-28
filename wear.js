@@ -131,22 +131,23 @@
   }
   function closeDialog(dlg) { if (dlg && dlg.open) dlg.close(); }
 
-  /* -------------------------------- 主对话框 -------------------------------- */
+  /* -------------------------------- 主页面 -------------------------------- */
 
   function ensureDialog() {
     if (dialog) return dialog;
-    dialog = document.createElement('dialog');
-    dialog.id = 'wearDialog';
-    dialog.className = 'wear-dialog';
-    dialog.setAttribute('aria-labelledby', 'wearDialogTitle');
+    dialog = document.getElementById('calendarPage');
+    if (!dialog) {
+      dialog = document.createElement('section');
+      dialog.id = 'calendarPage';
+      dialog.className = 'main-page calendar-page';
+      dialog.setAttribute('aria-label', '穿搭日历');
+      const main = document.querySelector('main');
+      if (main) main.insertBefore(dialog, document.getElementById('empty') || null);
+    }
     dialog.innerHTML = `
-      <div class="wear-topbar">
-        <h2 id="wearDialogTitle">穿搭日历</h2>
-        <div class="wear-tabs" role="tablist" aria-label="穿搭日历视图">
-          <button type="button" id="wearTabCalendar" class="wear-tab active" role="tab" aria-selected="true">日历</button>
-          <button type="button" id="wearTabIdle" class="wear-tab" role="tab" aria-selected="false">闲置</button>
-        </div>
-        <button type="button" class="icon-btn wear-close" data-close aria-label="关闭">×</button>
+      <div class="wear-tabs" role="tablist" aria-label="穿搭日历视图">
+        <button type="button" id="wearTabCalendar" class="wear-tab active" role="tab" aria-selected="true">日历</button>
+        <button type="button" id="wearTabIdle" class="wear-tab" role="tab" aria-selected="false">闲置</button>
       </div>
       <div id="wearCalendarPane" class="wear-calendar-pane">
         <div class="wear-month-bar">
@@ -184,8 +185,6 @@
         <div id="wearUnloggedList" class="wear-item-grid"></div>
       </div>
       <p id="wearError" class="error" role="alert"></p>`;
-    document.body.appendChild(dialog);
-    dialog.querySelectorAll('[data-close]').forEach(btn => { btn.onclick = () => dialog.close(); });
     dialog.querySelector('#wearTabCalendar').onclick = () => { activeTab = 'calendar'; render(); };
     dialog.querySelector('#wearTabIdle').onclick = () => { activeTab = 'idle'; render(); };
     dialog.querySelector('#wearPrevMonth').onclick = () => { shiftPeriod(-1); };
@@ -216,6 +215,9 @@
     idleInput.onchange = onIdleChange;
     idleInput.oninput = () => { if (saveIdleDays(idleInput.value)) renderIdle(); };
     return dialog;
+  }
+  function isCalendarActive() {
+    return Boolean(dialog && !dialog.hidden && typeof state !== 'undefined' && state.page === 'calendar');
   }
 
   function shiftPeriod(delta) {
@@ -567,7 +569,6 @@
     info.append(name, meta);
     card.append(info);
     card.onclick = () => {
-      if (dialog && dialog.open) dialog.close();
       if (window.openItemDetail) window.openItemDetail(item.id);
     };
     return card;
@@ -621,7 +622,7 @@
   }
 
   function render() {
-    if (!dialog) return;
+    if (!dialog || !isCalendarActive()) return;
     renderTabs();
     if (activeTab === 'calendar') {
       renderCalendar();
@@ -642,23 +643,32 @@
     records = (Array.isArray(list) ? list : []).filter(record => record && typeof record.date === 'string' && parseDateString(record.date));
   }
 
-  async function openWear(tab) {
-    const t = todayParts();
+  async function showPage(tab) {
+    if (tab === 'calendar' || tab === 'idle') activeTab = tab;
     if (!dialog) {
       selectedDate = todayString();
+      viewMode = 'week';
     }
-    viewMode = 'week';
-    activeTab = tab === 'idle' ? 'idle' : 'calendar';
-    const dlg = ensureDialog();
-    setError(dlg.querySelector('#wearError'), '');
+    const page = ensureDialog();
+    setError(page.querySelector('#wearError'), '');
     setStatus('');
     try {
       await reloadData();
     } catch (error) {
-      setError(dlg.querySelector('#wearError'), error && error.message ? error.message : '读取穿搭日历失败，请重试。');
+      setError(page.querySelector('#wearError'), error && error.message ? error.message : '读取穿搭日历失败，请重试。');
     }
     render();
-    if (!dlg.open) dlg.showModal();
+  }
+
+  async function openWear(tab) {
+    activeTab = tab === 'idle' ? 'idle' : 'calendar';
+    if (typeof state !== 'undefined' && state.page !== 'calendar') {
+      if (typeof window.switchMainPage === 'function') {
+        window.switchMainPage('calendar');
+        return;
+      }
+    }
+    return showPage(activeTab);
   }
 
   /* -------------------------------- 补记选择 -------------------------------- */
@@ -955,7 +965,11 @@
         btn.className = 'nav-btn';
         btn.id = 'wearNav';
         btn.textContent = '穿搭日历';
-        btn.onclick = () => { if (document.body.classList.contains('nav-open')) document.body.classList.remove('nav-open'); openWear('calendar'); };
+        btn.onclick = () => {
+          if (document.body.classList.contains('nav-open')) document.body.classList.remove('nav-open');
+          if (window.switchMainPage) window.switchMainPage('calendar');
+          else openWear('calendar');
+        };
         settings.parentNode.insertBefore(btn, settings);
       }
     }
@@ -969,7 +983,11 @@
         btn.id = 'bottomWear';
         btn.setAttribute('aria-label', '穿搭日历');
         btn.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18m-13 4h3m4 0h2m-9 3h2"/></svg><span>日历</span>';
-        btn.onclick = () => openWear('calendar');
+        btn.dataset.page = 'calendar';
+        btn.onclick = () => {
+          if (window.switchMainPage) window.switchMainPage('calendar');
+          else openWear('calendar');
+        };
         bottom.insertBefore(btn, settingsBtn);
       }
     }
@@ -988,9 +1006,8 @@
   }
 
   function injectSettingsIdle() {
-    const content = document.getElementById('content');
-    const panel = document.getElementById('panel');
-    if (!content || !panel || !panel.open || document.getElementById('settingsIdleDays')) return;
+    const content = document.getElementById('settingsPage');
+    if (!content || content.hidden || !content.childElementCount || document.getElementById('settingsIdleDays')) return;
     const box = document.createElement('div');
     box.className = 'wear-settings-row';
     const title = document.createElement('h3');
@@ -1004,7 +1021,7 @@
     input.value = String(idleDays);
     const unit = document.createElement('span');
     unit.textContent = '天';
-    const apply = () => { if (saveIdleDays(input.value)) { if (dialog && dialog.open) renderIdle(); } };
+    const apply = () => { if (saveIdleDays(input.value)) { if (isCalendarActive()) renderIdle(); } };
     input.onchange = apply;
     input.oninput = apply;
     const openBtn = document.createElement('button');
@@ -1012,7 +1029,12 @@
     openBtn.id = 'settingsOpenWear';
     openBtn.className = 'pale-btn';
     openBtn.textContent = '打开穿搭日历';
-    openBtn.onclick = () => { if (panel.open) panel.close(); openWear('calendar'); };
+    openBtn.onclick = () => {
+      const panel = document.getElementById('panel');
+      if (panel && panel.open) panel.close();
+      if (window.switchMainPage) window.switchMainPage('calendar');
+      else openWear('calendar');
+    };
     const tip = document.createElement('p');
     tip.className = 'note';
     tip.textContent = '默认 30 天；达到设定天数未穿列入闲置统计，未记录过的衣物单独列出；仅本机展示，不会推送。';
@@ -1024,11 +1046,15 @@
   function init() {
     addNavEntries();
     wrapSettings();
-    document.addEventListener('yixu:data-changed', () => { if (dialog && dialog.open) reloadData().then(render).catch(() => {}); });
+    document.addEventListener('yixu:data-changed', () => { if (isCalendarActive()) reloadData().then(render).catch(() => {}); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  window.YixuWear = { open: openWear, refresh: () => reloadData().then(() => { if (dialog && dialog.open) render(); }) };
+  window.YixuWear = {
+    open: openWear,
+    showPage,
+    refresh: () => isCalendarActive() ? reloadData().then(() => { if (isCalendarActive()) render(); }) : Promise.resolve(),
+  };
 })();

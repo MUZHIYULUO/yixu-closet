@@ -650,13 +650,15 @@
       : '上次导出备份：' + dateText + '（建议每月或大量更新后再次导出）';
   };
 
-  window.openSettings = () => {
+  function renderSettingsPage() {
+    const box = document.getElementById('settingsPage');
+    if (!box) return;
     const ids = state.items.filter(item => item.photo.startsWith('sample:')).map(item => item.id);
     const isIOS = Boolean(window.__yixuIOS && window.__yixuIOS.ios);
     const backupIntro = isIOS
       ? '衣物、分类、搭配与封面只保存在这台设备的这个应用里，不会自动同步。换手机、卸载或清除网站数据前，请先导出备份保存到「文件」或 iCloud。'
       : '照片只保存在本机，不会自动同步。换手机、卸载或清除浏览器数据前，请先导出备份并妥善保管。';
-    showPanel('衣橱设置', `<section id="installInfo"></section>
+    box.innerHTML = `<section id="installInfo"></section>
       <h3>外观</h3>
       <button type="button" id="themeEntry" class="theme-entry">
         <span class="theme-entry-swatch" id="themeEntrySwatch" aria-hidden="true"></span>
@@ -673,19 +675,22 @@
       <p id="backupStatus" role="status"></p>
       <p id="backupLast" class="note backup-meta"></p>
       <p class="note backup-reminder">建议定期备份：每次大量更新衣物或搭配后，或至少每月导出一次，并保存到「文件」、iCloud 等安全位置。</p>
-      <p>当前有 ${ids.length} 件示例衣物。</p>`, '', null);
+      <p>当前有 ${ids.length} 件示例衣物。</p>`;
     window.installInfo();
     window.renderBackupMeta();
     if (window.updateThemeEntry) window.updateThemeEntry();
-    if (window.YixuNative) $('#backupTools').previousElementSibling.textContent = '换机或清除应用数据前，导出包含照片的备份文件，保存在手机的「下载」目录。';
+    if (window.YixuNative) {
+      const tools = $('#backupTools');
+      if (tools && tools.previousElementSibling) tools.previousElementSibling.textContent = '换机或清除应用数据前，导出包含照片的备份文件，保存在手机的「下载」目录。';
+    }
     window.setupBackup(showPanel, commit);
-    $('#themeEntry').onclick = () => {
-      if (panel.inert) return;
+    const themeEntry = $('#themeEntry');
+    if (themeEntry) themeEntry.onclick = () => {
       if (window.openThemeDialog) window.openThemeDialog();
     };
-    $('#manageCategories').onclick = () => {
-      if (panel.inert) return;
-      panel.close();
+    const manageCategories = $('#manageCategories');
+    if (manageCategories) manageCategories.onclick = () => {
+      if (panel.open) panel.close();
       window.openCategoryManager();
     };
     if (!ids.length) return;
@@ -696,6 +701,17 @@
       showPanel('清空示例衣物？', `<p>将永久删除仍使用示例照片的 ${ids.length} 件衣物。你添加的衣物和换过照片的示例都会保留。</p>`,
         '确认清空', () => commit(panel, () => store.removeMany(ids), '示例衣物已清空'), true);
     };
-    $('#content').append(clear);
+    box.append(clear);
+  }
+
+  window.openSettings = options => {
+    const fromRender = Boolean(options && options.fromRender);
+    if (!fromRender && typeof state !== 'undefined' && state.page !== 'settings') {
+      if (typeof window.switchMainPage === 'function') {
+        window.switchMainPage('settings');
+        return;
+      }
+    }
+    renderSettingsPage();
   };
 })();

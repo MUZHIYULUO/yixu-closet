@@ -4,6 +4,8 @@ const $ = selector => document.querySelector(selector);
 const PAGE_ALL = 'all';
 const PAGE_FAVORITES = 'favorites';
 const PAGE_OUTFITS = 'outfits';
+const PAGE_CALENDAR = 'calendar';
+const PAGE_SETTINGS = 'settings';
 
 const colors = {
   白色:'#fff', 米色:'#eee0c7', 灰色:'#999b9e', 黑色:'#303030', 棕色:'#89583b',
@@ -122,6 +124,7 @@ function picture(photo) {
 
 let categoryTree = [];
 const state = {items:[], outfits:[], outfitGroups:[], outfitGroup:'', page:PAGE_ALL, typeId:'', color:'', size:'', query:''};
+const pageHistory = [];
 let toastTimer;
 function toast(message) {
   clearTimeout(toastTimer);
@@ -160,7 +163,7 @@ function subById(id) {
   return null;
 }
 function reconcileState() {
-  if (state.page === PAGE_OUTFITS) {
+  if (state.page === PAGE_OUTFITS || state.page === PAGE_CALENDAR || state.page === PAGE_SETTINGS) {
     state.typeId = '';
     state.color = '';
     state.size = '';
@@ -191,6 +194,31 @@ function reset(page) {
   $('#sort').selectedIndex=0;
   setSearchOpen(false);
 }
+function switchPage(pageKey, options) {
+  const next = pageKey || PAGE_ALL;
+  const opts = options || {};
+  const current = state.page;
+  if (!opts.fromBack && next !== current) {
+    pageHistory.push(current);
+    if (pageHistory.length > 30) pageHistory.shift();
+  }
+  nav(false);
+  reset(next);
+  render();
+  if (!opts.keepScroll) window.scrollTo(0, 0);
+}
+window.setMainPage = page => switchPage(page);
+window.switchMainPage = page => switchPage(page);
+window.yixuHandleBack = () => {
+  while (pageHistory.length) {
+    const prev = pageHistory.pop();
+    if (prev && prev !== state.page) {
+      switchPage(prev, { fromBack: true });
+      return true;
+    }
+  }
+  return false;
+};
 function applyFilter(pageKey, typeId, color, size) {
   Object.assign(state,{
     page: pageKey || PAGE_ALL,
@@ -228,10 +256,7 @@ function buildNav() {
   navEntries.length = 0;
   quickEntries.length = 0;
   function select(pageKey) {
-    nav(false);
-    reset(pageKey);
-    render();
-    window.scrollTo(0,0);
+    switchPage(pageKey);
   }
   const addSidebar = (pageKey, label, kind) => {
     const link=document.createElement('button');
@@ -274,6 +299,7 @@ function onPage(item,pageKey) {
   if (pageKey===PAGE_ALL) return true;
   if (pageKey===PAGE_FAVORITES) return Boolean(item.favorite);
   if (pageKey===PAGE_OUTFITS) return false;
+  if (pageKey===PAGE_CALENDAR || pageKey===PAGE_SETTINGS) return false;
   const top=topById(pageKey);
   return Boolean(top) && item.category===top.name;
 }
@@ -339,13 +365,20 @@ function subnavButton(label, iconDef, active, click) {
 function render() {
   reconcileState();
   const outfitsPage=state.page===PAGE_OUTFITS;
+  const calendarPage=state.page===PAGE_CALENDAR;
+  const settingsPage=state.page===PAGE_SETTINGS;
+  const itemPage=!outfitsPage && !calendarPage && !settingsPage;
   const quickStrip=$('#quick');
   if (quickStrip) {
-    quickStrip.hidden=outfitsPage;
-    quickStrip.setAttribute('aria-hidden', outfitsPage?'true':'false');
+    quickStrip.hidden=!itemPage;
+    quickStrip.setAttribute('aria-hidden', itemPage?'false':'true');
   }
   const mainEl=document.querySelector('main');
-  if (mainEl) mainEl.classList.toggle('outfits-page',outfitsPage);
+  if (mainEl) {
+    mainEl.classList.toggle('outfits-page',outfitsPage);
+    mainEl.classList.toggle('calendar-page',calendarPage);
+    mainEl.classList.toggle('settings-page',settingsPage);
+  }
   const outfitsQuery=state.query.toLowerCase().trim();
   const visibleOutfits=state.outfits.filter(outfit=>(!outfitsQuery||outfit.name.toLowerCase().includes(outfitsQuery)) && (!state.outfitGroup||(outfit.groupIds||[]).includes(state.outfitGroup)));
   const items=state.items.filter(matches);
@@ -355,24 +388,32 @@ function render() {
     number.textContent=page===PAGE_OUTFITS?state.outfits.length:state.items.filter(item=>onPage(item,page)).length;
     mark(link,page===state.page);
   }
+  const wearNav=$('#wearNav');
+  if (wearNav) mark(wearNav,state.page===PAGE_CALENDAR);
+  const settingsNav=$('#settings');
+  if (settingsNav) mark(settingsNav,state.page===PAGE_SETTINGS);
   for (const {page,button:quickButton} of quickEntries) mark(quickButton,page===state.page);
-  const activeSection=state.page===PAGE_OUTFITS?'outfits':state.page===PAGE_FAVORITES?'favorites':'all';
+  const activeSection=state.page===PAGE_OUTFITS?'outfits':state.page===PAGE_FAVORITES?'favorites':calendarPage?'calendar':settingsPage?'settings':'all';
   document.querySelectorAll('#bottomNav [data-page]').forEach(buttonEntry=>{
     mark(buttonEntry,buttonEntry.dataset.page===activeSection);
   });
   const active=$('#quick .active');
-  if(active&&active.offsetWidth) {
+  if(active&&active.offsetWidth&&itemPage) {
     const bar=$('#quick');
     bar.scrollLeft=active.offsetLeft-(bar.clientWidth-active.offsetWidth)/2;
   }
-  const pageTop=(state.page===PAGE_ALL||state.page===PAGE_FAVORITES)?null:topById(state.page);
-  $('#heading').textContent=state.page===PAGE_ALL?'我的衣橱':state.page===PAGE_FAVORITES?'我的收藏':state.page===PAGE_OUTFITS?'我的搭配':(pageTop?pageTop.name:'我的衣橱');
-  $('#count').textContent=outfitsPage?'共 '+visibleOutfits.length+' 套':'共 '+items.length+' 件';
+  const pageTop=(!itemPage||state.page===PAGE_ALL||state.page===PAGE_FAVORITES)?null:topById(state.page);
+  $('#heading').textContent=state.page===PAGE_ALL?'我的衣橱':state.page===PAGE_FAVORITES?'我的收藏':state.page===PAGE_OUTFITS?'我的搭配':calendarPage?'穿搭日历':settingsPage?'衣橱设置':(pageTop?pageTop.name:'我的衣橱');
+  $('#count').textContent=outfitsPage?'共 '+visibleOutfits.length+' 套':itemPage?'共 '+items.length+' 件':'';
   const toolbar=$('.toolbar');
-  toolbar.hidden=outfitsPage;
-  $('#applied').hidden=outfitsPage;
-  $('#items').hidden=outfitsPage;
+  toolbar.hidden=!itemPage;
+  $('#applied').hidden=!itemPage;
+  $('#items').hidden=!itemPage;
   $('#outfitsView').hidden=!outfitsPage;
+  const calendarEl=$('#calendarPage');
+  const settingsEl=$('#settingsPage');
+  if (calendarEl) calendarEl.hidden=!calendarPage;
+  if (settingsEl) settingsEl.hidden=!settingsPage;
   $('#add').innerHTML=icon('plus')+(outfitsPage?'新建搭配':'添加衣物');
   $('#query').placeholder=outfitsPage?'搜索搭配':'搜索衣物';
   if (outfitsPage) {
@@ -380,6 +421,20 @@ function render() {
     $('#subnav').replaceChildren();
     $('#empty').hidden=true;
     window.renderOutfitsPage(visibleOutfits);
+    return;
+  }
+  if (calendarPage) {
+    $('#subnav').hidden=true;
+    $('#subnav').replaceChildren();
+    $('#empty').hidden=true;
+    if (window.YixuWear && typeof window.YixuWear.showPage==='function') window.YixuWear.showPage();
+    return;
+  }
+  if (settingsPage) {
+    $('#subnav').hidden=true;
+    $('#subnav').replaceChildren();
+    $('#empty').hidden=true;
+    if (typeof window.openSettings==='function') window.openSettings({ fromRender: true });
     return;
   }
   $('#filter').classList.toggle('active',Boolean(state.typeId||state.color||state.size));
@@ -470,12 +525,12 @@ $('#add').onclick=()=>{
   if (state.page===PAGE_OUTFITS) {
     if (window.openOutfitPicker) window.openOutfitPicker();
     else toast('请刷新页面后重试');
-  } else {
+  } else if (state.page!==PAGE_CALENDAR && state.page!==PAGE_SETTINGS) {
     window.openEditor();
   }
 };
 $('#filter').onclick=()=>window.openFilter();
-$('#settings').onclick=()=>{nav(false);window.openSettings()};
+$('#settings').onclick=()=>switchPage(PAGE_SETTINGS);
 $('#sort').onchange=render;
 const openNavButton=$('#openNav');
 if(openNavButton) openNavButton.onclick=()=>nav(true);
@@ -490,15 +545,8 @@ if(searchToggle) searchToggle.onclick=()=>{
   setSearchOpen(open);
   if(open) $('#query').focus();
 };
-const bottomSettings=$('#bottomSettings');
-if(bottomSettings) bottomSettings.onclick=()=>{nav(false);window.openSettings()};
 document.querySelectorAll('#bottomNav [data-page]').forEach(buttonEntry=>{
-  buttonEntry.onclick=()=>{
-    nav(false);
-    reset(buttonEntry.dataset.page);
-    render();
-    window.scrollTo(0,0);
-  };
+  buttonEntry.onclick=()=>switchPage(buttonEntry.dataset.page);
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape') {

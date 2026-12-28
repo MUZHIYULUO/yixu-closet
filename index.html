@@ -146,13 +146,16 @@
     <div id="subnav" aria-label="小类" hidden></div>
     <section id="items" aria-label="衣物列表"></section>
     <section id="outfitsView" aria-label="我的搭配" hidden></section>
+    <section id="calendarPage" class="main-page calendar-page" aria-label="穿搭日历" hidden></section>
+    <section id="settingsPage" class="main-page settings-page" aria-label="衣橱设置" hidden></section>
     <div id="empty" hidden><div data-icon="hanger"></div><h2></h2><button class="primary"></button></div>
   </main>
   <nav id="bottomNav" class="bottom-nav mobile" aria-label="底部导航">
     <button type="button" class="bnav-btn" data-page="all" data-icon="hanger" aria-label="衣橱"><span>衣橱</span></button>
     <button type="button" class="bnav-btn" data-page="outfits" data-icon="outfit" aria-label="搭配"><span>搭配</span></button>
     <button type="button" class="bnav-btn" data-page="favorites" data-icon="heart" aria-label="收藏"><span>收藏</span></button>
-    <button type="button" class="bnav-btn" id="bottomSettings" data-icon="gear" aria-label="设置"><span>设置</span></button>
+    <button type="button" class="bnav-btn" id="bottomWear" data-page="calendar" aria-label="穿搭日历"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18m-13 4h3m4 0h2m-9 3h2"/></svg><span>日历</span></button>
+    <button type="button" class="bnav-btn" id="bottomSettings" data-page="settings" data-icon="gear" aria-label="设置"><span>设置</span></button>
   </nav>
 
   <dialog id="edit" aria-labelledby="editTitle">

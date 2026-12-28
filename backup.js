@@ -321,7 +321,7 @@
           status.textContent = '没有需要补充的衣物、分类或搭配。已有内容会保留。';
           return;
         }
-        if (!input.isConnected || !$('#panel').open) return;
+        if (!input.isConnected) return;
         let html = '';
         if (rows.length) {
           html += '<p>将添加 ' + rows.length + ' 件衣物，跳过 ' +
@@ -351,7 +351,7 @@
         if (wears.length) message += (message ? '，' : '已') + '导入 ' + wears.length + ' 条穿搭记录';
         showPanel('导入衣橱备份？', html, '确认导入', () => commit($('#panel'), async () => {
           const result = await store.restore(rows, incoming, outfits, parsed.wears || [], parsed.outfitGroups || []);
-          reset();
+          reset(typeof state !== 'undefined' && state.page ? state.page : PAGE_ALL);
           await window.reloadCategories(result.categories);
         }, message));
       } catch (error) {

@@ -9,7 +9,7 @@
  */
 'use strict';
 
-const CACHE_VERSION = 'ios-6';
+const CACHE_VERSION = 'ios-7';
 const CACHE_PREFIX = 'yixu-closet-shell:';
 const APP_BASE_PATH = new URL('./', self.location.href).pathname;
 const CACHE_NAME = `${CACHE_PREFIX}${APP_BASE_PATH}|${CACHE_VERSION}`;
