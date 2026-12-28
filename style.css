@@ -1845,6 +1845,9 @@ main.outfits-page #quick, #quick[hidden] { display: none !important; }
   .cutout-sync { padding: 4px 2px 0; font-size: 12px; line-height: 1.4; }
   .outfit-piece-tools { padding: 8px; gap: 5px; }
   .outfit-piece-tools button { min-height: 36px; }
+  .cutout-view-tools { margin: 4px 0 0; gap: 5px; }
+  .cutout-view-tools button { height: 28px; min-width: 30px; padding: 0 8px; font-size: 12px; }
+  .cutout-zoom-value { min-width: 36px; font-size: 11px; }
 }
 /* a22：日历首屏紧凑化，首屏直接看到完整当天穿搭大图 */
 .wear-dialog > .wear-topbar { flex: 0 0 auto; }
@@ -1949,4 +1952,69 @@ main.settings-page header { margin-bottom: 2px; }
   main { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
   .bottom-nav { z-index: 3; }
   .bnav-btn { min-width: 0; padding: 0 2px; }
+}
+
+/* a31/1.6.3 源码功能：搭配选衣面板分类/搜索筛选；抠图缩放平移视图 */
+.picker-filters {
+  flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px; margin: 0 0 6px; min-width: 0;
+}
+.picker-filter { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
+.picker-filter > span { flex: none; }
+.picker-filter select {
+  flex: 1 1 auto; min-width: 0; width: 100%; height: 36px; padding: 0 8px;
+  border-radius: 11px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink); font-size: 13px;
+}
+.picker-search-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.picker-filter-search { flex: 1 1 auto; min-width: 0; }
+.picker-filter-search > span { display: none; }
+.picker-filter-search input {
+  width: 100%; height: 36px; padding: 0 10px; border-radius: 11px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px;
+}
+.picker-filter-clear {
+  flex: none; width: auto; height: 36px; min-height: 36px; padding: 0 12px;
+  border-radius: 11px; background: var(--soft); color: var(--accent);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.picker-filter-info { flex: 0 0 auto; margin: 0 0 6px; font-size: 12px; line-height: 1.4; min-height: 0; }
+.picker-filter-info:empty { display: none; }
+.picker-empty { display: grid; justify-items: center; gap: 10px; padding: 22px 12px; text-align: center; }
+.picker-empty .note { margin: 0; }
+.picker-empty-clear {
+  width: auto; height: 38px; min-height: 38px; padding: 0 18px; border-radius: 19px;
+  background: var(--soft); color: var(--accent); font-size: 13px; font-weight: 600;
+}
+.pick-count { white-space: nowrap; }
+#outfitPicker .actions { flex-wrap: wrap; row-gap: 8px; }
+@media (max-width: 360px) {
+  #outfitPicker .actions button { min-width: 0; padding: 0 12px; }
+  #outfitPicker .picker-skip { padding: 0 10px; font-size: 13px; }
+}
+.cutout-viewport {
+  position: relative; width: 1px; height: 1px; max-width: 100%; overflow: hidden;
+  border-radius: 12px; background: transparent; touch-action: none;
+  user-select: none; -webkit-user-select: none; cursor: crosshair;
+}
+.cutout-viewport.mode-pan { cursor: grab; }
+.cutout-viewport.mode-pan:active { cursor: grabbing; }
+.cutout-viewport.is-zoomed { box-shadow: inset 0 0 0 1px var(--line); }
+.cutout-viewport #cutoutCanvas {
+  position: absolute; left: 0; top: 0; display: block; max-width: none;
+  transform-origin: 0 0; touch-action: none; will-change: transform;
+}
+.cutout-view-tools {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  margin: 6px 0 0; flex: 0 0 auto;
+}
+.cutout-view-tools button {
+  min-width: 34px; height: 32px; padding: 0 10px; border-radius: 16px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.cutout-view-tools button:disabled { opacity: .4; cursor: not-allowed; }
+.cutout-zoom-value {
+  min-width: 44px; text-align: center; font-size: 12px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

@@ -16,12 +16,23 @@
   let dialog = null;
   let canvas = null;
   let ctx = null;
+  let viewport = null;
+  let zoomValueEl = null;
   let origData = null;
   let undoStack = [];
   let mode = 'erase';
   let brushSize = 32;
-  let drawing = false;
-  let lastPoint = null;
+  const MIN_VIEW_ZOOM = 1;
+  const MAX_VIEW_ZOOM = 8;
+  const ZOOM_STEP = 1.25;
+  let viewZoom = 1;
+  let viewTx = 0;
+  let viewTy = 0;
+  let baseW = 0;
+  let baseH = 0;
+  let activePointers = new Map();
+  let stroke = null;
+  let gesture = null;
   let applyCallback = null;
   let currentScale = 1;
   let openToken = 0;
@@ -160,8 +171,18 @@
     dialog.innerHTML = `
       <div class="dialog-head"><h2 id="cutoutTitle">抠图预览与修边</h2><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div>
       <div class="cutout-scroll">
-        <p class="note cutout-tip">自动去掉与画面边界连通的纯色背景；可切换「擦除 / 恢复」在图上涂抹修边，原图会保留。</p>
-        <div class="cutout-stage"><canvas id="cutoutCanvas" aria-label="抠图预览画布"></canvas></div>
+        <p class="note cutout-tip">自动去掉与画面边界连通的纯色背景；可双指缩放/平移或点「拖动」查看细节，切换「擦除 / 恢复」涂抹修边，原图会保留。</p>
+        <div class="cutout-stage">
+          <div id="cutoutViewport" class="cutout-viewport">
+            <canvas id="cutoutCanvas" aria-label="抠图预览画布"></canvas>
+          </div>
+        </div>
+        <div class="cutout-view-tools" role="group" aria-label="缩放与视图">
+          <button type="button" id="cutoutZoomOut" aria-label="缩小" title="缩小">−</button>
+          <span id="cutoutZoomValue" class="cutout-zoom-value" aria-live="polite">1.0×</span>
+          <button type="button" id="cutoutZoomIn" aria-label="放大" title="放大">+</button>
+          <button type="button" id="cutoutZoomReset" title="适应窗口并复位到 1×" aria-label="适应/复位视图">适应</button>
+        </div>
         <div class="cutout-toolbar">
           <div class="cutout-primary-tools">
             <button type="button" id="cutoutAuto" class="pale-btn">重新自动去底</button>
@@ -171,6 +192,7 @@
             <div class="cutout-modes" role="group" aria-label="修边模式">
               <button type="button" id="cutoutModeErase" class="active" aria-pressed="true">擦除</button>
               <button type="button" id="cutoutModeRestore" aria-pressed="false">恢复</button>
+              <button type="button" id="cutoutModePan" aria-pressed="false">拖动</button>
             </div>
             <label class="cutout-brush"><span>笔刷</span><input type="range" id="cutoutBrush" min="8" max="90" step="2" value="32" aria-label="笔刷大小"><output id="cutoutBrushValue" for="cutoutBrush">32</output></label>
           </div>
@@ -188,27 +210,36 @@
     document.body.appendChild(dialog);
     canvas = dialog.querySelector('#cutoutCanvas');
     ctx = canvas.getContext('2d', { willReadFrequently: true });
+    viewport = dialog.querySelector('#cutoutViewport');
+    zoomValueEl = dialog.querySelector('#cutoutZoomValue');
     dialog.querySelector('[data-close]').onclick = () => dialog.close();
     dialog.querySelector('#cutoutCancel').onclick = () => dialog.close();
     dialog.querySelector('#cutoutAuto').onclick = () => runAuto();
     dialog.querySelector('#cutoutUndo').onclick = () => undo();
     dialog.querySelector('#cutoutModeErase').onclick = () => setMode('erase');
     dialog.querySelector('#cutoutModeRestore').onclick = () => setMode('restore');
+    dialog.querySelector('#cutoutModePan').onclick = () => setMode('pan');
+    dialog.querySelector('#cutoutZoomOut').onclick = () => zoomViewBy(1 / ZOOM_STEP);
+    dialog.querySelector('#cutoutZoomIn').onclick = () => zoomViewBy(ZOOM_STEP);
+    dialog.querySelector('#cutoutZoomReset').onclick = () => resetViewState();
     dialog.querySelector('#cutoutBrush').oninput = event => {
       brushSize = Number(event.target.value) || 32;
       const output = dialog.querySelector('#cutoutBrushValue');
       if (output) output.textContent = String(brushSize);
     };
     dialog.querySelector('#cutoutApply').onclick = () => apply();
-    canvas.addEventListener('pointerdown', onDown);
-    canvas.addEventListener('pointermove', onMove);
-    canvas.addEventListener('pointerup', onUp);
-    canvas.addEventListener('pointercancel', onUp);
-    canvas.addEventListener('lostpointercapture', onUp);
+    if (viewport) viewport.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerFinish);
+    canvas.addEventListener('pointercancel', onPointerFinish);
+    canvas.addEventListener('lostpointercapture', onPointerFinish);
     dialog.addEventListener('close', () => {
       openToken += 1;
       activeSyncAllowed = false;
-      drawing = false; lastPoint = null; applyCallback = null; undoStack = [];
+      clearInteraction();
+      resetViewState();
+      applyCallback = null; undoStack = [];
       if (dialog.querySelector('#cutoutHint')) dialog.querySelector('#cutoutHint').textContent = '';
     });
     if (!fitBound) {
@@ -229,22 +260,32 @@
   }
 
   function setMode(next) {
-    mode = next === 'restore' ? 'restore' : 'erase';
+    mode = next === 'restore' ? 'restore' : next === 'pan' ? 'pan' : 'erase';
     const erase = dialog.querySelector('#cutoutModeErase');
     const restore = dialog.querySelector('#cutoutModeRestore');
+    const pan = dialog.querySelector('#cutoutModePan');
     erase.classList.toggle('active', mode === 'erase');
     restore.classList.toggle('active', mode === 'restore');
+    if (pan) {
+      pan.classList.toggle('active', mode === 'pan');
+      pan.setAttribute('aria-pressed', String(mode === 'pan'));
+    }
     erase.setAttribute('aria-pressed', String(mode === 'erase'));
     restore.setAttribute('aria-pressed', String(mode === 'restore'));
+    if (viewport) viewport.classList.toggle('mode-pan', mode === 'pan');
   }
 
-  function pushUndo() {
+  function updateUndoButton() {
+    const btn = dialog && dialog.querySelector('#cutoutUndo');
+    if (btn) btn.disabled = !undoStack.length;
+  }
+
+  function pushUndo(snapshot) {
     if (!canvas) return;
     try {
-      undoStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      undoStack.push(snapshot || ctx.getImageData(0, 0, canvas.width, canvas.height));
       if (undoStack.length > MAX_UNDO) undoStack.shift();
-      const btn = dialog.querySelector('#cutoutUndo');
-      if (btn) btn.disabled = false;
+      updateUndoButton();
     } catch { /* 忽略快照失败 */ }
   }
 
@@ -253,8 +294,7 @@
     const snap = undoStack.pop();
     if (ctx && canvas) ctx.putImageData(snap, 0, 0);
     setHint(undoStack.length ? '已撤销上一步修边' : '已回到初始抠图');
-    const btn = dialog && dialog.querySelector('#cutoutUndo');
-    if (btn) btn.disabled = !undoStack.length;
+    updateUndoButton();
   }
 
   function runAuto() {
@@ -311,29 +351,219 @@
     }
   }
 
-  function onDown(event) {
-    if (!canvas || !origData) return;
-    if (drawing) return;
+  function applyViewTransform() {
+    if (!canvas || !viewport) return;
+    const W = viewport.clientWidth || baseW || canvas.clientWidth || 1;
+    const H = viewport.clientHeight || baseH || canvas.clientHeight || 1;
+    if (viewZoom <= MIN_VIEW_ZOOM + 0.0001) {
+      viewZoom = 1; viewTx = 0; viewTy = 0;
+    } else {
+      const minX = W - W * viewZoom;
+      const minY = H - H * viewZoom;
+      viewTx = clamp(viewTx, minX, 0);
+      viewTy = clamp(viewTy, minY, 0);
+    }
+    canvas.style.transform = 'translate(' + viewTx.toFixed(2) + 'px, ' + viewTy.toFixed(2) + 'px) scale(' + viewZoom.toFixed(4) + ')';
+    viewport.classList.toggle('is-zoomed', viewZoom > 1.0001);
+    viewport.classList.toggle('mode-pan', mode === 'pan');
+    if (zoomValueEl) zoomValueEl.textContent = viewZoom.toFixed(1) + '×';
+    const outBtn = dialog && dialog.querySelector('#cutoutZoomOut');
+    const inBtn = dialog && dialog.querySelector('#cutoutZoomIn');
+    if (outBtn) outBtn.disabled = viewZoom <= MIN_VIEW_ZOOM + 0.001;
+    if (inBtn) inBtn.disabled = viewZoom >= MAX_VIEW_ZOOM - 0.001;
+  }
+
+  function resetViewState() {
+    viewZoom = 1;
+    viewTx = 0;
+    viewTy = 0;
+    if (canvas) canvas.style.transform = 'translate(0px, 0px) scale(1)';
+    if (viewport) {
+      viewport.classList.remove('is-zoomed');
+      viewport.classList.toggle('mode-pan', mode === 'pan');
+    }
+    if (zoomValueEl) zoomValueEl.textContent = '1.0×';
+    const outBtn = dialog && dialog.querySelector('#cutoutZoomOut');
+    const inBtn = dialog && dialog.querySelector('#cutoutZoomIn');
+    if (outBtn) outBtn.disabled = true;
+    if (inBtn) inBtn.disabled = false;
+  }
+
+  function zoomViewTo(nextZoom, clientX, clientY) {
+    if (!canvas || !viewport || !canvas.width) return;
+    const z0 = viewZoom;
+    const nz = clamp(nextZoom, MIN_VIEW_ZOOM, MAX_VIEW_ZOOM);
+    if (Math.abs(nz - z0) < 0.0001) return;
+    const rect = viewport.getBoundingClientRect();
+    const ax = Number.isFinite(clientX) ? clientX : rect.left + rect.width / 2;
+    const ay = Number.isFinite(clientY) ? clientY : rect.top + rect.height / 2;
+    const mx = ax - rect.left;
+    const my = ay - rect.top;
+    const bx = (mx - viewTx) / z0;
+    const by = (my - viewTy) / z0;
+    if (nz <= MIN_VIEW_ZOOM + 0.0001) {
+      viewZoom = 1; viewTx = 0; viewTy = 0;
+    } else {
+      viewZoom = nz;
+      viewTx = mx - bx * nz;
+      viewTy = my - by * nz;
+    }
+    applyViewTransform();
+  }
+
+  function zoomViewBy(factor) {
+    if (!canvas || !viewport) return;
+    zoomViewTo(viewZoom * factor);
+  }
+
+  function onWheel(event) {
+    if (!dialog || !dialog.open || !canvas || !origData) return;
+    if (!event.deltaY) return;
+    event.preventDefault();
+    zoomViewTo(viewZoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15), event.clientX, event.clientY);
+  }
+
+  function clearInteraction() {
+    activePointers.clear();
+    stroke = null;
+    gesture = null;
+  }
+
+  function pointers() {
+    return [...activePointers.entries()].slice(0, 2).map(([id, point]) => ({ id, ...point }));
+  }
+
+  function beginStrokePaint() {
+    if (!stroke || stroke.started || !canvas || !ctx) return;
+    const snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    pushUndo(snapshot);
+    stroke.snapshot = snapshot;
+    stroke.started = true;
+    paintCircle(stroke.start.x, stroke.start.y);
+  }
+
+  function cancelStroke(restore) {
+    if (!stroke) return;
+    if (restore && stroke.started) {
+      if (undoStack.length && undoStack[undoStack.length - 1] === stroke.snapshot) undoStack.pop();
+      if (stroke.snapshot && ctx) ctx.putImageData(stroke.snapshot, 0, 0);
+      updateUndoButton();
+      setHint('已取消本次修边');
+    }
+    stroke = null;
+  }
+
+  function startPinch() {
+    if (!viewport) return;
+    const pts = pointers();
+    if (pts.length < 2) return;
+    const rect = viewport.getBoundingClientRect();
+    const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+    const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+    gesture = {
+      type: 'pinch',
+      startDist: Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)),
+      startZoom: viewZoom,
+      anchorBase: { x: (midX - viewTx) / viewZoom, y: (midY - viewTy) / viewZoom },
+    };
+  }
+
+  function onPointerDown(event) {
+    if (!canvas || !origData || !viewport) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (activePointers.size >= 2) return;
     event.preventDefault();
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY, pointerType: event.pointerType || '' });
     try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-    drawing = true;
-    pushUndo();
-    lastPoint = mapPoint(event);
-    paintCircle(lastPoint.x, lastPoint.y);
+    if (activePointers.size === 2) {
+      cancelStroke(true);
+      startPinch();
+      return;
+    }
+    if (mode === 'pan') {
+      gesture = {
+        type: 'pan',
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startTx: viewTx,
+        startTy: viewTy,
+      };
+      return;
+    }
+    const point = mapPoint(event);
+    stroke = { pointerId: event.pointerId, start: point, last: point, started: false, snapshot: null };
   }
-  function onMove(event) {
-    if (!drawing || !lastPoint || !origData) return;
-    event.preventDefault();
+
+  function onPointerMove(event) {
+    const tracked = activePointers.get(event.pointerId);
+    if (!tracked || !canvas || !viewport) return;
+    tracked.x = event.clientX;
+    tracked.y = event.clientY;
+    if (gesture && gesture.type === 'pinch') {
+      if (event.cancelable) event.preventDefault();
+      const pts = pointers();
+      if (pts.length < 2) return;
+      const dist = Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      const rect = viewport.getBoundingClientRect();
+      const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+      const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+      const nz = clamp(gesture.startZoom * (dist / gesture.startDist), MIN_VIEW_ZOOM, MAX_VIEW_ZOOM);
+      if (nz <= MIN_VIEW_ZOOM + 0.0001) {
+        viewZoom = 1; viewTx = 0; viewTy = 0;
+      } else {
+        viewZoom = nz;
+        viewTx = midX - gesture.anchorBase.x * nz;
+        viewTy = midY - gesture.anchorBase.y * nz;
+      }
+      applyViewTransform();
+      return;
+    }
+    if (gesture && gesture.type === 'pan') {
+      if (gesture.pointerId !== event.pointerId) return;
+      if (event.cancelable) event.preventDefault();
+      viewTx = gesture.startTx + (event.clientX - gesture.startX);
+      viewTy = gesture.startTy + (event.clientY - gesture.startY);
+      applyViewTransform();
+      return;
+    }
+    if (mode === 'pan' || !origData) return;
+    if (!stroke || stroke.pointerId !== event.pointerId || activePointers.size !== 1) return;
+    if (event.cancelable) event.preventDefault();
+    if (!stroke.started) beginStrokePaint();
     const next = mapPoint(event);
-    paintSegment(lastPoint, next);
-    lastPoint = next;
+    paintSegment(stroke.last, next);
+    stroke.last = next;
   }
-  function onUp(event) {
-    if (!drawing) return;
-    drawing = false; lastPoint = null;
-    try { if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
-    setHint('已修边，可继续涂抹或撤销');
+
+  function onPointerFinish(event) {
+    const tracked = activePointers.has(event.pointerId);
+    if (!tracked && !(stroke && stroke.pointerId === event.pointerId)) return;
+    activePointers.delete(event.pointerId);
+    try { if (canvas && canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
+    if (gesture) {
+      if (gesture.type === 'pinch') {
+        if (activePointers.size < 2) gesture = null;
+        return;
+      }
+      if (gesture.type === 'pan' && gesture.pointerId === event.pointerId) {
+        gesture = null;
+        return;
+      }
+    }
+    if (stroke && stroke.pointerId === event.pointerId) {
+      if (activePointers.size === 0) {
+        if (!stroke.started && event.type !== 'pointercancel') {
+          beginStrokePaint();
+          paintCircle(stroke.start.x, stroke.start.y);
+        }
+        stroke = null;
+        if (event.type !== 'pointercancel') setHint('已修边，可继续涂抹或撤销');
+      } else {
+        cancelStroke(true);
+      }
+    }
+    if (activePointers.size === 0) gesture = null;
   }
 
   function fitCanvas() {
@@ -349,8 +579,15 @@
       shortScreen ? 220 : 340
     ));
     const scale = Math.min(availW / canvas.width, availH / canvas.height, 1.5);
-    canvas.style.width = Math.max(1, Math.round(canvas.width * scale)) + 'px';
-    canvas.style.height = Math.max(1, Math.round(canvas.height * scale)) + 'px';
+    baseW = Math.max(1, Math.round(canvas.width * scale));
+    baseH = Math.max(1, Math.round(canvas.height * scale));
+    canvas.style.width = baseW + 'px';
+    canvas.style.height = baseH + 'px';
+    if (viewport) {
+      viewport.style.width = baseW + 'px';
+      viewport.style.height = baseH + 'px';
+    }
+    applyViewTransform();
   }
 
   function encodeWithinLimit() {
@@ -407,6 +644,8 @@
     if (syncLabel) syncLabel.textContent = (options && options.syncLabel) || '同时同步到衣橱中的这件衣物';
     undoStack = [];
     origData = null;
+    clearInteraction();
+    resetViewState();
     setMode('erase');
     setHint('正在生成预览…');
     dialog.querySelector('#cutoutUndo').disabled = true;

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const EXPECTED_SW_VERSION = 'ios-7';
+  const EXPECTED_SW_VERSION = 'ios-8';
   const IOS = window.__yixuIOS || { ios: false, standalone: false, safari: false, localFile: location.protocol === 'file:', gate: false };
   const bar = $('#installBar');
   const guide = $('#iosGuide');
@@ -287,9 +287,7 @@
 
   if (window.YixuNative) {
     window.installInfo = () => {
-      const box = $('#installInfo');
-      if (!box) return;
-      box.innerHTML = '<h3>衣序 · 安卓离线版</h3><p>衣物仅存于这台手机。应用无需联网，卸载前请导出备份。</p>';
+      $('#installInfo')?.remove();
     };
   } else {
     window.installInfo = () => {
