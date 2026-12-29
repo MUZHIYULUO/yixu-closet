@@ -22,13 +22,15 @@
  *   photo(file)               -> Promise<string>      把照片压缩成 data URL
  *
  * Item = { id, name, category, type, color, photo, favorite, createdAt,
- *          size?, measurements?, fit?, note?, cutout?, care?, careNote? }
+ *          size?, measurements?, fit?, note?, cutout?, care?, careNote?, wornPhotos? }
  *   衣物仍以「大类名称 + 小类名称」关联分类；改名由 saveCategories 在同一事务内同步衣物。
  *   旧版本数据库或备份里的 season 字段在读取、导入时兼容忽略，新保存与导出不再写入。
  *   1.4.0 新增可选字段（为空时省略，不改变旧衣物形状）：
  *   size（尺码文本，最长 24 字）、note（多行备注纯文本，最长 500 字）、
  *   measurements（详细尺寸对象，单位 cm，键仅限 ITEM_MEASUREMENT_FIELDS）、
  *   fit（穿着感受：small/regular/loose/large）。
+ *   可选字段 wornPhotos（「上身效果」相册，最多 6 张压缩后的 data URL，
+ *   为空时省略；与衣物主图/搭配封面独立，不进入搭配分享长图）。
  *
  * Category = {
  *   id: string, name: string,
@@ -43,6 +45,7 @@
  *                                                  // 数组顺序即图层顺序（由底到顶），按稳定衣物 ID 关联；
  *                                                  // 布局为归一化坐标（x/y 0..100），opacity 为透明度 0..100（默认 100），locked 默认 false
  *   cover: { kind: 'layout' } | { kind: 'photo', src: 'data:image/...' }
+ *   wornPhotos?: string[]                          // 「上身效果」相册，与封面/布局独立
  * }
  *   搭配不校验 itemId 是否仍存在：衣物被删除后搭配仍保留，界面按缺失处理。
  *
@@ -81,6 +84,8 @@
   const MAX_OUTFIT_IMAGE_CHARS = 3000000;
   const MAX_OUTFIT_IMAGE_NAME = 40;
   const MAX_COVER_DATA_CHARS = 1500000;
+  const MAX_WORN_PHOTOS = 6;
+  const MAX_WORN_PHOTO_CHARS = 3000000;
   const BUILTIN_ICON_KEYS = [
     '上身', '下身', '外套', '内搭', '连衣裙', '半身裙', '鞋履', '包袋', '配饰',
     'hanger', 'heart', 'star', 'tag', 'box',
@@ -154,6 +159,24 @@
   }
 
   // 校验并规范化新增的可选衣物字段。空值不写入结果，旧衣物因此保持原有形状。
+  function normalizeWornPhotos(value, label) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) throw userError(label + '上身效果照片格式不正确。');
+    if (value.length > MAX_WORN_PHOTOS) {
+      throw userError(label + '上身效果照片最多 ' + MAX_WORN_PHOTOS + ' 张。');
+    }
+    const photos = [];
+    for (const raw of value) {
+      if (typeof raw !== 'string') throw userError(label + '上身效果照片格式不正确。');
+      const src = raw.trim();
+      if (!src || src.length > MAX_WORN_PHOTO_CHARS || !ICON_DATA_PATTERN.test(src)) {
+        throw userError(label + '上身效果照片数据无效或过大，请重新选择。');
+      }
+      photos.push(src);
+    }
+    return photos;
+  }
+
   function normalizeItemDetails(value) {
     if (!isPlainObject(value)) return {};
     const result = {};
@@ -234,6 +257,8 @@
       if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(careNote)) throw userError('洗护备注包含不可用字符。');
       if (careNote.trim()) result.careNote = careNote;
     }
+    const wornPhotos = normalizeWornPhotos(value.wornPhotos, '衣物');
+    if (wornPhotos.length) result.wornPhotos = wornPhotos;
     return result;
   }
 
@@ -249,6 +274,7 @@
     delete clean.cutoutTrimmed;
     delete clean.care;
     delete clean.careNote;
+    delete clean.wornPhotos;
     Object.assign(clean, normalizeItemDetails(value));
     return clean;
   }
@@ -1222,6 +1248,8 @@
     const createdAt = Number.isSafeInteger(raw.createdAt) ? raw.createdAt : now;
     const updatedAt = Number.isSafeInteger(raw.updatedAt) ? raw.updatedAt : createdAt;
     const result = { id: raw.id, name, items, cover, createdAt, updatedAt };
+    const wornPhotos = normalizeWornPhotos(raw.wornPhotos, '搭配');
+    if (wornPhotos.length) result.wornPhotos = wornPhotos;
     if (raw.note !== undefined && raw.note !== null) {
       if (typeof raw.note !== 'string') throw userError('搭配备注必须是文本。');
       if (raw.note.length > MAX_OUTFIT_NOTE) throw userError('搭配备注不能超过 ' + MAX_OUTFIT_NOTE + ' 个字。');
@@ -1459,7 +1487,6 @@
 
   async function saveWear(wear) {
     const normalized = normalizeWear(wear);
-    const ids = new Set(normalized.items.map(entry => entry.itemId));
     await transact([STORE_META], 'readwrite', (tx, done, fail) => {
       const metaStore = tx.objectStore(STORE_META);
       const request = metaStore.get(META_WEARS);
@@ -1467,15 +1494,6 @@
       request.onsuccess = () => {
         try {
           const rows = request.result && Array.isArray(request.result.value) ? request.result.value : [];
-          for (const row of rows) {
-            if (!row || row.id === normalized.id || row.date !== normalized.date) continue;
-            const existing = Array.isArray(row.items) ? row.items : [];
-            const clash = existing.find(entry => entry && ids.has(entry.itemId));
-            if (clash) {
-              const name = (normalized.items.find(entry => entry.itemId === clash.itemId) || {}).name || clash.name || '该衣物';
-              throw userError('「' + name + '」在 ' + normalized.date + ' 已记录过，同件衣物每天只能记录一次。');
-            }
-          }
           const next = rows.filter(row => row && row.id !== normalized.id).concat([normalized]);
           metaStore.put({ key: META_WEARS, value: next });
           done(undefined);
@@ -1664,25 +1682,11 @@
               const existingWears = wearsResult && Array.isArray(wearsResult.value) ? wearsResult.value : [];
               const mergedWears = existingWears.slice();
               const existingWearIds = new Set(existingWears.map(row => row && row.id).filter(Boolean));
-              const usedByDate = new Map();
-              for (const row of existingWears) {
-                if (!row || typeof row.date !== 'string' || !Array.isArray(row.items)) continue;
-                if (!usedByDate.has(row.date)) usedByDate.set(row.date, new Set());
-                for (const item of row.items) if (item && item.itemId) usedByDate.get(row.date).add(item.itemId);
-              }
               for (const wear of wearRows) {
                 if (existingWearIds.has(wear.id)) {
                   skippedWears += 1;
                   continue;
                 }
-                if (!usedByDate.has(wear.date)) usedByDate.set(wear.date, new Set());
-                const used = usedByDate.get(wear.date);
-                const ids = wear.items.map(entry => entry.itemId);
-                if (ids.some(id => used.has(id))) {
-                  skippedWears += 1;
-                  continue;
-                }
-                for (const id of ids) used.add(id);
                 existingWearIds.add(wear.id);
                 mergedWears.push(wear);
                 addedWears += 1;
@@ -1836,6 +1840,8 @@
       maxNote: MAX_ITEM_NOTE,
       maxCareNote: MAX_CARENOTE,
       maxCutoutChars: MAX_CUTOUT_DATA_CHARS,
+      maxWornPhotos: MAX_WORN_PHOTOS,
+      maxWornPhotoChars: MAX_WORN_PHOTO_CHARS,
       maxWearNote: MAX_WEAR_NOTE,
       maxGroupName: MAX_GROUP_NAME,
       measurementFields: ITEM_MEASUREMENT_FIELDS,
@@ -1845,5 +1851,6 @@
     },
     detectItemSizeGroup,
     normalizeItemDetails,
+    normalizeWornPhotos,
   };
 })();

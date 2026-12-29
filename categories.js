@@ -637,6 +637,7 @@
   }
 
   function resolveCrop(dataUrl) {
+    clearCropPointers();
     const stateCrop = cropState;
     cropState = null;
     if (cropDialog.open) cropDialog.close();
@@ -645,6 +646,7 @@
 
   function openCrop(sourceUrl, title, options = {}) {
     if (cropState) resolveCrop(null);
+    clearCropPointers();
     return new Promise(resolve => {
       const img = new Image();
       cropState = {
@@ -744,30 +746,94 @@
   });
 
   const cropView = $('#cropView');
-  cropView.addEventListener('pointerdown', event => {
+  const cropPointers = new Map();
+  let cropPinch = null;
+  function clearCropPointers() {
+    cropPointers.clear();
+    cropPinch = null;
+    if (cropState) {
+      cropState.dragging = false;
+      cropState.dragPointerId = null;
+    }
+  }
+  function beginCropDrag(id, x, y) {
     if (!cropState) return;
     cropState.dragging = true;
-    cropState.startX = event.clientX;
-    cropState.startY = event.clientY;
+    cropState.dragPointerId = id;
+    cropState.startX = x;
+    cropState.startY = y;
     cropState.startPanX = cropState.panX;
     cropState.startPanY = cropState.panY;
+  }
+  function startCropPinch() {
+    if (!cropState) return;
+    const entries = [...cropPointers.entries()].slice(0, 2);
+    if (entries.length < 2) return;
+    const pts = entries.map(entry => entry[1]);
+    const rect = cropView.getBoundingClientRect();
+    const midX = (pts[0].x + pts[1].x) / 2 - (rect.left + rect.width / 2);
+    const midY = (pts[0].y + pts[1].y) / 2 - (rect.top + rect.height / 2);
+    const zoom = cropState.zoom || 1;
+    cropState.dragging = false;
+    cropPinch = {
+      ids: entries.map(entry => entry[0]),
+      startDist: Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)),
+      startZoom: zoom,
+      anchorX: (midX - cropState.panX) / zoom,
+      anchorY: (midY - cropState.panY) / zoom,
+    };
+  }
+  cropView.addEventListener('pointerdown', event => {
+    if (!cropState) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    cropPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     try {
       cropView.setPointerCapture(event.pointerId);
     } catch {
       // 忽略指针捕获失败。
     }
+    if (cropPointers.size === 1) {
+      cropPinch = null;
+      beginCropDrag(event.pointerId, event.clientX, event.clientY);
+    } else if (cropPointers.size >= 2) {
+      startCropPinch();
+    }
     event.preventDefault();
   });
   cropView.addEventListener('pointermove', event => {
-    if (!cropState || !cropState.dragging) return;
-    cropState.panX = cropState.startPanX + (event.clientX - cropState.startX);
-    cropState.panY = cropState.startPanY + (event.clientY - cropState.startY);
-    layoutCrop();
-    event.preventDefault();
+    if (!cropState || !cropPointers.has(event.pointerId)) return;
+    cropPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (cropPinch && cropPinch.ids.includes(event.pointerId)) {
+      const a = cropPointers.get(cropPinch.ids[0]);
+      const b = cropPointers.get(cropPinch.ids[1]);
+      if (!a || !b) return;
+      const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const rect = cropView.getBoundingClientRect();
+      const midX = (a.x + b.x) / 2 - (rect.left + rect.width / 2);
+      const midY = (a.y + b.y) / 2 - (rect.top + rect.height / 2);
+      const zoomInput = $('#cropZoom');
+      const minZoom = zoomInput ? (Number(zoomInput.min) || 1) : 1;
+      const maxZoom = zoomInput ? (Number(zoomInput.max) || 3) : 3;
+      const nextZoom = Math.max(minZoom, Math.min(maxZoom, cropPinch.startZoom * (dist / cropPinch.startDist)));
+      cropState.zoom = Math.round(nextZoom * 100) / 100;
+      cropState.panX = midX - cropPinch.anchorX * cropState.zoom;
+      cropState.panY = midY - cropPinch.anchorY * cropState.zoom;
+      if (zoomInput) zoomInput.value = String(cropState.zoom);
+      layoutCrop();
+      event.preventDefault();
+      return;
+    }
+    if (cropState.dragging && cropState.dragPointerId === event.pointerId) {
+      cropState.panX = cropState.startPanX + (event.clientX - cropState.startX);
+      cropState.panY = cropState.startPanY + (event.clientY - cropState.startY);
+      layoutCrop();
+      event.preventDefault();
+    }
   });
   const endDrag = event => {
     if (!cropState) return;
-    cropState.dragging = false;
+    if (!cropPointers.has(event.pointerId)) return;
+    cropPointers.delete(event.pointerId);
     try {
       if (cropView.hasPointerCapture && cropView.hasPointerCapture(event.pointerId)) {
         cropView.releasePointerCapture(event.pointerId);
@@ -775,9 +841,25 @@
     } catch {
       // 忽略释放失败。
     }
+    if (cropPinch && cropPinch.ids.includes(event.pointerId)) {
+      cropPinch = null;
+      if (cropPointers.size === 1) {
+        const rest = [...cropPointers.entries()][0];
+        beginCropDrag(rest[0], rest[1].x, rest[1].y);
+      } else {
+        cropState.dragging = false;
+        cropState.dragPointerId = null;
+      }
+      return;
+    }
+    if (cropState.dragPointerId === event.pointerId) {
+      cropState.dragging = false;
+      cropState.dragPointerId = null;
+    }
   };
   cropView.addEventListener('pointerup', endDrag);
   cropView.addEventListener('pointercancel', endDrag);
+  cropView.addEventListener('lostpointercapture', endDrag);
   window.addEventListener('resize', () => {
     if (cropState && cropDialog.open) fitCropView();
   });

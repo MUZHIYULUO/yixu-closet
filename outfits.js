@@ -119,6 +119,787 @@
     return state.outfits.find(outfit => outfit.id === id) || null;
   }
 
+  /* ----------------------------- 上身效果相册（独立于主图/封面） ----------------------------- */
+
+  let wornViewer = null;
+  let wornViewerPhotos = [];
+  let wornViewerIndex = 0;
+  let wornViewerLabel = '上身效果';
+  let wornViewerZoom = 1;
+  let wornViewerPanX = 0;
+  let wornViewerPanY = 0;
+  const wornViewerPointers = new Map();
+  let wornViewerPinch = null;
+  let wornViewerSwipe = null;
+  let wornViewerPan = null;
+  const wornManaging = new Set();
+  let wornAlbumSeq = 0;
+
+  function wornPhotosOf(record) {
+    return record && Array.isArray(record.wornPhotos)
+      ? record.wornPhotos.filter(src => typeof src === 'string' && src)
+      : [];
+  }
+
+  function currentWornOwner(kind, ownerId) {
+    if (kind === 'item') return itemById(ownerId);
+    if (kind === 'outfit') return outfitById(ownerId);
+    return null;
+  }
+
+  function currentWornSection(kind, ownerId) {
+    const root = kind === 'item' ? $('#itemDetailBody') : $('#outfitViewBody');
+    if (!root) return null;
+    const sections = root.querySelectorAll('.worn-album');
+    for (const section of sections) {
+      if (section.dataset.wornAlbum === kind && section.dataset.ownerId === ownerId) return section;
+    }
+    return null;
+  }
+
+  function setWornError(section, message) {
+    if (!section) return;
+    const box = section.querySelector('.worn-error');
+    if (!box) return;
+    box.textContent = message || '';
+    box.hidden = !message;
+  }
+
+  function closeWornAddMenu(section) {
+    if (!section) return;
+    const menu = section.querySelector('.worn-add-menu');
+    const btn = section.querySelector('.worn-add-btn');
+    const active = document.activeElement;
+    const hadFocus = Boolean(menu && active && menu.contains(active));
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    section.classList.remove('worn-menu-open');
+    if (hadFocus && btn) {
+      try { btn.focus(); } catch { /* 忽略聚焦失败 */ }
+    }
+  }
+
+  function closeWornInfo(section) {
+    if (!section) return;
+    const panel = section.querySelector('.worn-info-panel');
+    const btn = section.querySelector('.worn-info-btn');
+    if (panel) panel.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    section.classList.remove('worn-info-open');
+  }
+
+  function closeWornPopovers(exceptSection) {
+    document.querySelectorAll('.worn-album').forEach(section => {
+      if (section === exceptSection) return;
+      closeWornAddMenu(section);
+      closeWornInfo(section);
+    });
+  }
+
+  document.addEventListener('pointerdown', event => {
+    const target = event.target;
+    document.querySelectorAll('.worn-album').forEach(section => {
+      const addBtn = section.querySelector('.worn-add-btn');
+      const addMenu = section.querySelector('.worn-add-menu');
+      if (section.classList.contains('worn-menu-open')) {
+        const inBtn = Boolean(addBtn && target && addBtn.contains(target));
+        const inMenu = Boolean(addMenu && target && addMenu.contains(target));
+        if (!inBtn && !inMenu) closeWornAddMenu(section);
+      }
+      const infoBtn = section.querySelector('.worn-info-btn');
+      const infoPanel = section.querySelector('.worn-info-panel');
+      if (section.classList.contains('worn-info-open')) {
+        const inBtn = Boolean(infoBtn && target && infoBtn.contains(target));
+        const inPanel = Boolean(infoPanel && target && infoPanel.contains(target));
+        if (!inBtn && !inPanel) closeWornInfo(section);
+      }
+    });
+  }, true);
+
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const open = [...document.querySelectorAll('.worn-album.worn-menu-open, .worn-album.worn-info-open')];
+    if (!open.length) return;
+    open.forEach(section => {
+      closeWornAddMenu(section);
+      closeWornInfo(section);
+    });
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
+  function confirmWornAction(title, message, confirmLabel, danger) {
+    if (typeof window.askConfirm === 'function') {
+      return window.askConfirm(title, message, confirmLabel, danger);
+    }
+    return Promise.resolve(typeof window.confirm === 'function' ? window.confirm(message) : true);
+  }
+
+  async function saveWornPhotosFor(kind, ownerId, nextPhotos) {
+    const clean = Array.isArray(nextPhotos)
+      ? nextPhotos.filter(src => typeof src === 'string' && src)
+      : [];
+    if (kind === 'item') {
+      const current = itemById(ownerId);
+      if (!current) throw new Error('这件衣物已不存在。');
+      const next = { ...current };
+      if (clean.length) next.wornPhotos = clean;
+      else delete next.wornPhotos;
+      await store.save(next);
+    } else {
+      const current = outfitById(ownerId);
+      if (!current) throw new Error('这套搭配已不存在。');
+      const next = { ...current, updatedAt: Date.now() };
+      if (clean.length) next.wornPhotos = clean;
+      else delete next.wornPhotos;
+      await store.saveOutfit(next);
+    }
+    await refresh();
+  }
+
+  function rerenderWornOwner(kind, ownerId) {
+    if (kind === 'item') {
+      if (detailDialog.open && detailItemId === ownerId) {
+        const scroller = $('#itemDetailBody');
+        const top = scroller ? scroller.scrollTop : 0;
+        renderItemDetail();
+        if (scroller) scroller.scrollTop = top;
+      }
+      return;
+    }
+    const outfit = outfitById(ownerId);
+    if (outfit && viewDialog.open && viewOutfitId === ownerId) {
+      const scroller = $('#outfitViewBody');
+      const top = scroller ? scroller.scrollTop : 0;
+      renderOutfitView(outfit);
+      if (scroller) scroller.scrollTop = top;
+    }
+  }
+
+  async function addWornFiles(section, kind, ownerId, files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    setWornError(section, '');
+    const owner = currentWornOwner(kind, ownerId);
+    if (!owner) {
+      setWornError(section, kind === 'item' ? '这件衣物已不存在。' : '这套搭配已不存在。');
+      return;
+    }
+    const existing = wornPhotosOf(owner);
+    const max = (store.itemDetailSchema && store.itemDetailSchema.maxWornPhotos) || 6;
+    const remaining = max - existing.length;
+    if (remaining <= 0) {
+      setWornError(section, '最多保存 ' + max + ' 张上身效果照片，请先删除部分照片。');
+      return;
+    }
+    if (list.length > remaining) {
+      setWornError(section, '最多保存 ' + max + ' 张上身效果照片，本次最多还能添加 ' + remaining + ' 张。');
+      return;
+    }
+    const added = [];
+    const failed = [];
+    for (const file of list) {
+      try {
+        added.push(await store.photo(file));
+      } catch (error) {
+        failed.push(error && error.message ? error.message : '无法读取照片');
+      }
+    }
+    if (!added.length) {
+      setWornError(section, '添加失败：' + (failed[0] || '无法读取照片，请重试。'));
+      return;
+    }
+    try {
+      await saveWornPhotosFor(kind, ownerId, existing.concat(added));
+    } catch (error) {
+      setWornError(section, '保存失败：' + (error && error.message ? error.message : '请稍后重试'));
+      return;
+    }
+    rerenderWornOwner(kind, ownerId);
+    if (failed.length) {
+      const nextSection = currentWornSection(kind, ownerId);
+      setWornError(nextSection, '已添加 ' + added.length + ' 张，另有 ' + failed.length + ' 张无法读取：' + failed[0]);
+      toast('已添加 ' + added.length + ' 张，' + failed.length + ' 张无法读取');
+    } else {
+      toast('已添加上身效果照片');
+    }
+  }
+
+  async function replaceWornFile(section, kind, ownerId, index, file) {
+    if (!file || index < 0) return;
+    setWornError(section, '');
+    let dataUrl = '';
+    try {
+      dataUrl = await store.photo(file);
+    } catch (error) {
+      setWornError(section, '替换失败：' + (error && error.message ? error.message : '无法读取照片'));
+      return;
+    }
+    let owner = currentWornOwner(kind, ownerId);
+    if (!owner) {
+      setWornError(section, kind === 'item' ? '这件衣物已不存在。' : '这套搭配已不存在。');
+      return;
+    }
+    if (index >= wornPhotosOf(owner).length) {
+      rerenderWornOwner(kind, ownerId);
+      return;
+    }
+    const ok = await confirmWornAction(
+      '替换上身效果照片？',
+      '将替换第 ' + (index + 1) + ' 张照片，原照片会被移除。',
+      '替换',
+      false
+    );
+    if (!ok) return;
+    owner = currentWornOwner(kind, ownerId);
+    const existing = wornPhotosOf(owner);
+    if (!owner || index >= existing.length) {
+      setWornError(section, '照片列表已变化，请重试。');
+      return;
+    }
+    const next = existing.slice();
+    next[index] = dataUrl;
+    try {
+      await saveWornPhotosFor(kind, ownerId, next);
+    } catch (error) {
+      setWornError(section, '保存失败：' + (error && error.message ? error.message : '请稍后重试'));
+      return;
+    }
+    rerenderWornOwner(kind, ownerId);
+    toast('已替换上身效果照片');
+  }
+
+  async function deleteWornPhoto(section, kind, ownerId, index) {
+    if (index < 0) return;
+    setWornError(section, '');
+    const owner = currentWornOwner(kind, ownerId);
+    if (!owner) {
+      setWornError(section, kind === 'item' ? '这件衣物已不存在。' : '这套搭配已不存在。');
+      return;
+    }
+    if (index >= wornPhotosOf(owner).length) {
+      rerenderWornOwner(kind, ownerId);
+      return;
+    }
+    const ok = await confirmWornAction(
+      '删除上身效果照片？',
+      '将删除第 ' + (index + 1) + ' 张照片，此操作无法撤销。',
+      '删除',
+      true
+    );
+    if (!ok) return;
+    const latest = currentWornOwner(kind, ownerId);
+    const currentPhotos = wornPhotosOf(latest);
+    if (!latest || index >= currentPhotos.length) {
+      setWornError(section, '照片列表已变化，请重试。');
+      return;
+    }
+    const next = currentPhotos.slice();
+    next.splice(index, 1);
+    try {
+      await saveWornPhotosFor(kind, ownerId, next);
+    } catch (error) {
+      setWornError(section, '删除失败：' + (error && error.message ? error.message : '请稍后重试'));
+      return;
+    }
+    rerenderWornOwner(kind, ownerId);
+    toast('已删除上身效果照片');
+  }
+
+  function stepWornViewer(delta) {
+    if (!wornViewer || !wornViewer.open) return;
+    const next = wornViewerIndex + delta;
+    if (next < 0 || next >= wornViewerPhotos.length) return;
+    wornViewerIndex = next;
+    updateWornViewer();
+  }
+
+  function updateWornViewerTransform() {
+    if (!wornViewer) return;
+    const img = wornViewer.querySelector('#wornViewerImg');
+    if (img) {
+      img.style.transform = 'translate(' + wornViewerPanX.toFixed(2) + 'px, ' + wornViewerPanY.toFixed(2) + 'px) scale(' + wornViewerZoom.toFixed(3) + ')';
+    }
+  }
+
+  function clampWornViewerPan() {
+    if (!wornViewer) return;
+    const img = wornViewer.querySelector('#wornViewerImg');
+    const frame = wornViewer.querySelector('#wornViewerFrame');
+    if (!img || !frame) return;
+    const fr = frame.getBoundingClientRect();
+    if (!fr.width || !fr.height) return;
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    const fit = Math.min(fr.width / iw, fr.height / ih);
+    const baseW = iw * fit;
+    const baseH = ih * fit;
+    const maxX = Math.max(0, (baseW * wornViewerZoom - fr.width) / 2);
+    const maxY = Math.max(0, (baseH * wornViewerZoom - fr.height) / 2);
+    wornViewerPanX = Math.max(-maxX, Math.min(maxX, wornViewerPanX));
+    wornViewerPanY = Math.max(-maxY, Math.min(maxY, wornViewerPanY));
+  }
+
+  function resetWornViewerTransform() {
+    wornViewerZoom = 1;
+    wornViewerPanX = 0;
+    wornViewerPanY = 0;
+    wornViewerPointers.clear();
+    wornViewerPinch = null;
+    wornViewerSwipe = null;
+    wornViewerPan = null;
+    updateWornViewerTransform();
+  }
+
+  function updateWornViewer() {
+    if (!wornViewer) return;
+    const total = wornViewerPhotos.length;
+    if (!total) {
+      if (wornViewer.open) wornViewer.close();
+      return;
+    }
+    wornViewerIndex = Math.max(0, Math.min(total - 1, wornViewerIndex));
+    const img = wornViewer.querySelector('#wornViewerImg');
+    if (img) {
+      img.src = wornViewerPhotos[wornViewerIndex];
+      img.alt = wornViewerLabel + '第 ' + (wornViewerIndex + 1) + ' 张';
+    }
+    resetWornViewerTransform();
+    const count = wornViewer.querySelector('#wornViewerCount');
+    if (count) count.textContent = (wornViewerIndex + 1) + ' / ' + total;
+    const prev = wornViewer.querySelector('#wornViewerPrev');
+    const next = wornViewer.querySelector('#wornViewerNext');
+    if (prev) prev.disabled = wornViewerIndex <= 0;
+    if (next) next.disabled = wornViewerIndex >= total - 1;
+    const dots = wornViewer.querySelector('#wornViewerDots');
+    if (dots) {
+      dots.replaceChildren();
+      for (let i = 0; i < total; i++) {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'worn-viewer-dot';
+        dot.setAttribute('aria-label', '查看第 ' + (i + 1) + ' 张上身效果照片');
+        if (i === wornViewerIndex) dot.setAttribute('aria-current', 'true');
+        dot.onclick = () => {
+          wornViewerIndex = i;
+          updateWornViewer();
+        };
+        dots.append(dot);
+      }
+    }
+  }
+
+  function ensureWornViewer() {
+    if (wornViewer) return wornViewer;
+    wornViewer = document.createElement('dialog');
+    wornViewer.id = 'wornViewer';
+    wornViewer.className = 'worn-viewer-dialog';
+    wornViewer.setAttribute('aria-label', '上身效果大图');
+    wornViewer.innerHTML = `
+      <div class="worn-viewer-head">
+        <div class="worn-viewer-title"><strong id="wornViewerTitle">上身效果</strong><span id="wornViewerCount" class="worn-viewer-count"></span></div>
+        <button type="button" id="wornViewerClose" class="icon-btn" aria-label="关闭">×</button>
+      </div>
+      <div class="worn-viewer-stage" id="wornViewerStage">
+        <button type="button" id="wornViewerPrev" class="worn-viewer-nav prev" aria-label="上一张">‹</button>
+        <div class="worn-viewer-frame" id="wornViewerFrame"><img id="wornViewerImg" alt="上身效果大图"></div>
+        <button type="button" id="wornViewerNext" class="worn-viewer-nav next" aria-label="下一张">›</button>
+      </div>
+      <div id="wornViewerDots" class="worn-viewer-dots" role="group" aria-label="切换上身效果照片"></div>`;
+    document.body.appendChild(wornViewer);
+    wornViewer.querySelector('#wornViewerClose').onclick = () => wornViewer.close();
+    wornViewer.querySelector('#wornViewerPrev').onclick = () => stepWornViewer(-1);
+    wornViewer.querySelector('#wornViewerNext').onclick = () => stepWornViewer(1);
+    wornViewer.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft') stepWornViewer(-1);
+      else if (event.key === 'ArrowRight') stepWornViewer(1);
+    });
+    wornViewer.addEventListener('click', event => {
+      if (event.target !== wornViewer) return;
+      const box = wornViewer.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+        wornViewer.close();
+      }
+    });
+    const stage = wornViewer.querySelector('#wornViewerStage');
+    const frame = wornViewer.querySelector('#wornViewerFrame');
+    const beginSinglePointer = (id, x, y) => {
+      if (wornViewerZoom > 1.001) {
+        wornViewerPan = { id, startX: x, startY: y, startPanX: wornViewerPanX, startPanY: wornViewerPanY };
+        wornViewerSwipe = null;
+      } else {
+        wornViewerSwipe = { id, x, y };
+        wornViewerPan = null;
+      }
+    };
+    const startPinch = () => {
+      const entries = [...wornViewerPointers.entries()].slice(0, 2);
+      if (entries.length < 2) return;
+      const pts = entries.map(entry => entry[1]);
+      const fr = frame.getBoundingClientRect();
+      const midX = (pts[0].x + pts[1].x) / 2 - (fr.left + fr.width / 2);
+      const midY = (pts[0].y + pts[1].y) / 2 - (fr.top + fr.height / 2);
+      wornViewerPinch = {
+        ids: entries.map(entry => entry[0]),
+        startDist: Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)),
+        startZoom: wornViewerZoom,
+        anchorX: (midX - wornViewerPanX) / wornViewerZoom,
+        anchorY: (midY - wornViewerPanY) / wornViewerZoom,
+      };
+      wornViewerSwipe = null;
+      wornViewerPan = null;
+    };
+    stage.addEventListener('pointerdown', event => {
+      if (event.target && event.target.closest && event.target.closest('button')) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      wornViewerPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      try { stage.setPointerCapture(event.pointerId); } catch { /* 忽略指针捕获失败 */ }
+      if (wornViewerPointers.size === 1) {
+        wornViewerPinch = null;
+        beginSinglePointer(event.pointerId, event.clientX, event.clientY);
+      } else if (wornViewerPointers.size >= 2) {
+        startPinch();
+      }
+      if (event.cancelable) event.preventDefault();
+    });
+    stage.addEventListener('pointermove', event => {
+      if (!wornViewerPointers.has(event.pointerId)) return;
+      wornViewerPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (wornViewerPinch && wornViewerPinch.ids.includes(event.pointerId)) {
+        const a = wornViewerPointers.get(wornViewerPinch.ids[0]);
+        const b = wornViewerPointers.get(wornViewerPinch.ids[1]);
+        if (!a || !b) return;
+        const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        const fr = frame.getBoundingClientRect();
+        const midX = (a.x + b.x) / 2 - (fr.left + fr.width / 2);
+        const midY = (a.y + b.y) / 2 - (fr.top + fr.height / 2);
+        const z = Math.max(1, Math.min(4, wornViewerPinch.startZoom * (dist / wornViewerPinch.startDist)));
+        wornViewerZoom = z;
+        wornViewerPanX = midX - wornViewerPinch.anchorX * z;
+        wornViewerPanY = midY - wornViewerPinch.anchorY * z;
+        clampWornViewerPan();
+        updateWornViewerTransform();
+        if (event.cancelable) event.preventDefault();
+        return;
+      }
+      if (wornViewerPan && wornViewerPan.id === event.pointerId) {
+        wornViewerPanX = wornViewerPan.startPanX + (event.clientX - wornViewerPan.startX);
+        wornViewerPanY = wornViewerPan.startPanY + (event.clientY - wornViewerPan.startY);
+        clampWornViewerPan();
+        updateWornViewerTransform();
+        if (event.cancelable) event.preventDefault();
+      }
+    });
+    const endPointer = event => {
+      if (!wornViewerPointers.has(event.pointerId)) return;
+      wornViewerPointers.delete(event.pointerId);
+      try {
+        if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+      } catch { /* 忽略释放失败 */ }
+      if (wornViewerPinch) {
+        if (wornViewerPinch.ids.includes(event.pointerId)) {
+          wornViewerPinch = null;
+          if (wornViewerPointers.size === 1) {
+            const rest = [...wornViewerPointers.entries()][0];
+            beginSinglePointer(rest[0], rest[1].x, rest[1].y);
+          }
+        }
+        if (wornViewerPointers.size === 0) {
+          wornViewerPinch = null;
+          wornViewerPan = null;
+          wornViewerSwipe = null;
+        }
+        return;
+      }
+      if (wornViewerPan && wornViewerPan.id === event.pointerId) {
+        wornViewerPan = null;
+        if (wornViewerPointers.size === 1) {
+          const rest = [...wornViewerPointers.entries()][0];
+          beginSinglePointer(rest[0], rest[1].x, rest[1].y);
+        }
+        return;
+      }
+      if (wornViewerSwipe && wornViewerSwipe.id === event.pointerId) {
+        const dx = event.clientX - wornViewerSwipe.x;
+        const dy = event.clientY - wornViewerSwipe.y;
+        wornViewerSwipe = null;
+        if (wornViewerZoom <= 1.001 && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) {
+          stepWornViewer(dx < 0 ? 1 : -1);
+        }
+      }
+      if (wornViewerPointers.size === 0) {
+        wornViewerPinch = null;
+        wornViewerPan = null;
+        wornViewerSwipe = null;
+      }
+    };
+    stage.addEventListener('pointerup', endPointer);
+    stage.addEventListener('pointercancel', endPointer);
+    stage.addEventListener('lostpointercapture', endPointer);
+    wornViewer.addEventListener('close', () => {
+      const img = wornViewer.querySelector('#wornViewerImg');
+      if (img) img.removeAttribute('src');
+      wornViewerPhotos = [];
+      wornViewerIndex = 0;
+      resetWornViewerTransform();
+    });
+    return wornViewer;
+  }
+
+  function openWornViewer(photos, index, label) {
+    const list = Array.isArray(photos) ? photos.filter(src => typeof src === 'string' && src) : [];
+    if (!list.length) return;
+    ensureWornViewer();
+    wornViewerPhotos = list.slice();
+    wornViewerLabel = label || '上身效果';
+    wornViewerIndex = Math.max(0, Math.min(list.length - 1, Number(index) || 0));
+    const title = wornViewer.querySelector('#wornViewerTitle');
+    if (title) title.textContent = wornViewerLabel;
+    updateWornViewer();
+    if (!wornViewer.open) wornViewer.showModal();
+    const close = wornViewer.querySelector('#wornViewerClose');
+    if (close) {
+      try { close.focus(); } catch { /* 忽略聚焦失败 */ }
+    }
+  }
+
+  function buildWornAlbumSection(kind, ownerId, value) {
+    const photos = Array.isArray(value) ? value.filter(src => typeof src === 'string' && src) : [];
+    const manageKey = kind + ':' + ownerId;
+    if (!photos.length) wornManaging.delete(manageKey);
+    const managing = wornManaging.has(manageKey);
+    const uid = 'worn-album-' + (++wornAlbumSeq);
+    const section = document.createElement('section');
+    section.className = 'worn-album' + (managing ? ' managing' : '');
+    section.dataset.wornAlbum = kind;
+    section.dataset.ownerId = ownerId;
+    const head = document.createElement('div');
+    head.className = 'worn-head';
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'worn-title-wrap';
+    const title = document.createElement('h3');
+    title.textContent = '上身效果';
+    const count = document.createElement('span');
+    count.className = 'worn-count';
+    count.textContent = photos.length + ' 张';
+    titleWrap.append(title, count);
+    const headActions = document.createElement('div');
+    headActions.className = 'worn-head-actions';
+    const infoBtn = document.createElement('button');
+    infoBtn.type = 'button';
+    infoBtn.className = 'worn-icon-btn worn-info-btn';
+    infoBtn.dataset.wornAction = 'info';
+    infoBtn.textContent = 'ⓘ';
+    infoBtn.title = '相册说明';
+    infoBtn.setAttribute('aria-label', '相册说明');
+    infoBtn.setAttribute('aria-haspopup', 'true');
+    infoBtn.setAttribute('aria-expanded', 'false');
+    infoBtn.setAttribute('aria-controls', uid + '-info');
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'worn-chip-btn worn-add-btn';
+    addBtn.dataset.wornAction = 'add';
+    addBtn.textContent = '＋ 添加';
+    addBtn.setAttribute('aria-haspopup', 'menu');
+    addBtn.setAttribute('aria-expanded', 'false');
+    addBtn.setAttribute('aria-controls', uid + '-menu');
+    const manageBtn = document.createElement('button');
+    manageBtn.type = 'button';
+    manageBtn.className = 'worn-chip-btn worn-manage-btn';
+    manageBtn.dataset.wornAction = 'manage';
+    manageBtn.textContent = managing ? '完成' : '管理';
+    manageBtn.setAttribute('aria-pressed', String(managing));
+    manageBtn.setAttribute('aria-label', managing ? '完成管理上身效果照片' : '管理上身效果照片');
+    manageBtn.hidden = photos.length === 0;
+    headActions.append(infoBtn, addBtn, manageBtn);
+    head.append(titleWrap, headActions);
+
+    const infoPanel = document.createElement('p');
+    infoPanel.className = 'note worn-note worn-info-panel';
+    infoPanel.id = uid + '-info';
+    infoPanel.hidden = true;
+    infoPanel.textContent = kind === 'item'
+      ? '不改变衣物主图。上身照保存在本机，随备份导出，不出现在分享长图中。'
+      : '不改变搭配封面或布局。上身照保存在本机，随备份导出，不出现在分享长图中。';
+
+    const addMenu = document.createElement('div');
+    addMenu.className = 'worn-add-menu';
+    addMenu.id = uid + '-menu';
+    addMenu.setAttribute('role', 'menu');
+    addMenu.setAttribute('aria-label', '添加上身效果照片');
+    addMenu.hidden = true;
+    const galleryBtn = document.createElement('button');
+    galleryBtn.type = 'button';
+    galleryBtn.className = 'worn-menu-item';
+    galleryBtn.dataset.wornAction = 'add-gallery';
+    galleryBtn.setAttribute('role', 'menuitem');
+    galleryBtn.textContent = '从相册添加';
+    const cameraBtn = document.createElement('button');
+    cameraBtn.type = 'button';
+    cameraBtn.className = 'worn-menu-item';
+    cameraBtn.dataset.wornAction = 'add-camera';
+    cameraBtn.setAttribute('role', 'menuitem');
+    cameraBtn.textContent = '拍照';
+    addMenu.append(galleryBtn, cameraBtn);
+
+    const grid = document.createElement('div');
+    grid.className = 'worn-grid';
+    let empty = null;
+    if (!photos.length) {
+      empty = document.createElement('p');
+      empty.className = 'note worn-empty';
+      empty.textContent = '还没有照片，点「＋ 添加」添加。';
+    }
+
+    const error = document.createElement('p');
+    error.className = 'error worn-error';
+    error.setAttribute('role', 'alert');
+    error.hidden = true;
+
+    const galleryInput = document.createElement('input');
+    galleryInput.type = 'file';
+    galleryInput.accept = 'image/*';
+    galleryInput.multiple = true;
+    galleryInput.hidden = true;
+    galleryInput.dataset.wornInput = 'gallery';
+    galleryInput.setAttribute('aria-hidden', 'true');
+    const cameraInput = document.createElement('input');
+    cameraInput.type = 'file';
+    cameraInput.accept = 'image/*';
+    cameraInput.setAttribute('capture', 'environment');
+    cameraInput.hidden = true;
+    cameraInput.dataset.wornInput = 'camera';
+    cameraInput.setAttribute('aria-hidden', 'true');
+    const replaceInput = document.createElement('input');
+    replaceInput.type = 'file';
+    replaceInput.accept = 'image/*';
+    replaceInput.hidden = true;
+    replaceInput.dataset.wornInput = 'replace';
+    replaceInput.setAttribute('aria-hidden', 'true');
+
+    let replaceIndex = -1;
+    infoBtn.onclick = () => {
+      const willOpen = infoPanel.hidden;
+      closeWornAddMenu(section);
+      if (!willOpen) {
+        closeWornInfo(section);
+        return;
+      }
+      closeWornPopovers(section);
+      infoPanel.hidden = false;
+      infoBtn.setAttribute('aria-expanded', 'true');
+      section.classList.add('worn-info-open');
+    };
+    addBtn.onclick = () => {
+      const willOpen = addMenu.hidden;
+      closeWornInfo(section);
+      if (!willOpen) {
+        closeWornAddMenu(section);
+        return;
+      }
+      closeWornPopovers(section);
+      addMenu.hidden = false;
+      addBtn.setAttribute('aria-expanded', 'true');
+      section.classList.add('worn-menu-open');
+      try { galleryBtn.focus(); } catch { /* 忽略聚焦失败 */ }
+    };
+    manageBtn.onclick = () => {
+      const next = !section.classList.contains('managing');
+      section.classList.toggle('managing', next);
+      if (next) wornManaging.add(manageKey);
+      else wornManaging.delete(manageKey);
+      manageBtn.textContent = next ? '完成' : '管理';
+      manageBtn.setAttribute('aria-pressed', String(next));
+      manageBtn.setAttribute('aria-label', next ? '完成管理上身效果照片' : '管理上身效果照片');
+      if (!next) {
+        closeWornAddMenu(section);
+        closeWornInfo(section);
+      }
+    };
+    galleryBtn.onclick = () => {
+      closeWornAddMenu(section);
+      setWornError(section, '');
+      galleryInput.value = '';
+      galleryInput.click();
+    };
+    cameraBtn.onclick = () => {
+      closeWornAddMenu(section);
+      setWornError(section, '');
+      cameraInput.value = '';
+      cameraInput.click();
+    };
+    galleryInput.onchange = async () => {
+      const files = Array.from(galleryInput.files || []);
+      galleryInput.value = '';
+      await addWornFiles(section, kind, ownerId, files);
+    };
+    cameraInput.onchange = async () => {
+      const files = Array.from(cameraInput.files || []);
+      cameraInput.value = '';
+      await addWornFiles(section, kind, ownerId, files);
+    };
+    replaceInput.onchange = async () => {
+      const file = replaceInput.files && replaceInput.files[0];
+      replaceInput.value = '';
+      const index = replaceIndex;
+      replaceIndex = -1;
+      if (!file || index < 0) return;
+      await replaceWornFile(section, kind, ownerId, index, file);
+    };
+
+    if (photos.length) {
+      photos.forEach((src, index) => {
+        const tile = document.createElement('div');
+        tile.className = 'worn-photo';
+        tile.dataset.wornIndex = String(index);
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'worn-photo-open';
+        open.dataset.wornOpen = String(index);
+        open.title = '点击放大查看';
+        open.setAttribute('aria-label', '查看第 ' + (index + 1) + ' 张上身效果照片');
+        const img = new Image();
+        img.src = src;
+        img.alt = '上身效果照片 ' + (index + 1);
+        img.decoding = 'async';
+        open.append(img);
+        open.onclick = () => openWornViewer(
+          wornPhotosOf(currentWornOwner(kind, ownerId)),
+          index,
+          kind === 'item' ? '衣物上身效果' : '搭配上身效果'
+        );
+        const bar = document.createElement('div');
+        bar.className = 'worn-photo-actions';
+        const replaceBtn = document.createElement('button');
+        replaceBtn.type = 'button';
+        replaceBtn.className = 'worn-photo-btn';
+        replaceBtn.dataset.wornReplace = String(index);
+        replaceBtn.textContent = '替换';
+        replaceBtn.setAttribute('aria-label', '替换第 ' + (index + 1) + ' 张上身效果照片');
+        replaceBtn.onclick = () => {
+          setWornError(section, '');
+          replaceIndex = index;
+          replaceInput.value = '';
+          replaceInput.click();
+        };
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'worn-photo-btn danger';
+        deleteBtn.dataset.wornDelete = String(index);
+        deleteBtn.textContent = '删除';
+        deleteBtn.setAttribute('aria-label', '删除第 ' + (index + 1) + ' 张上身效果照片');
+        deleteBtn.onclick = () => deleteWornPhoto(section, kind, ownerId, index);
+        bar.append(replaceBtn, deleteBtn);
+        tile.append(open, bar);
+        grid.append(tile);
+      });
+    }
+
+    if (empty) section.append(head, addMenu, infoPanel, empty, error, galleryInput, cameraInput, replaceInput);
+    else section.append(head, addMenu, infoPanel, grid, error, galleryInput, cameraInput, replaceInput);
+    return section;
+  }
+
   function newOutfitId() {
     const used = new Set(state.outfits.map(outfit => outfit.id));
     let id;
@@ -735,6 +1516,7 @@
     main.append(pic, info);
     body.append(main);
     appendItemDetails(body, item);
+    body.append(buildWornAlbumSection('item', item.id, item.wornPhotos));
 
     const section = document.createElement('section');
     section.className = 'detail-outfits';
@@ -798,6 +1580,7 @@
       toast('这件衣物已不存在');
       return;
     }
+    if (detailItemId) wornManaging.delete('item:' + detailItemId);
     detailItemId = item.id;
     renderItemDetail();
     if (!detailDialog.open) detailDialog.showModal();
@@ -811,6 +1594,7 @@
   };
   detailDialog.addEventListener('close', () => {
     if (detailDialog.open) return;
+    if (detailItemId) wornManaging.delete('item:' + detailItemId);
     detailItemId = null;
   });
 
@@ -1725,9 +2509,62 @@
     }
   }
 
+  function removeOutfitOpacityPopover() {
+    const old = document.getElementById('outfitOpacityPopover');
+    if (old) old.remove();
+  }
+  function closeOutfitOpacityPopover(options) {
+    const pop = document.getElementById('outfitOpacityPopover');
+    const btn = document.getElementById('outfitOpacityToggle');
+    if (!pop || pop.hidden) {
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const active = document.activeElement;
+    const hadFocus = Boolean(active && pop.contains(active));
+    pop.hidden = true;
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+      if (options && options.focusButton && hadFocus) {
+        try { btn.focus({ preventScroll: true }); } catch { try { btn.focus(); } catch { /* 忽略聚焦失败 */ } }
+      }
+    }
+  }
+  function positionOutfitOpacityPopover() {
+    const pop = document.getElementById('outfitOpacityPopover');
+    const btn = document.getElementById('outfitOpacityToggle');
+    const tools = document.getElementById('outfitPieceTools');
+    const pane = editorDialog && editorDialog.querySelector('.editor-canvas-pane');
+    if (!pop || pop.hidden || !btn || !tools || !pane || !editorDialog.classList.contains('editor-fullscreen')) return;
+    const pr = pane.getBoundingClientRect();
+    const tr = tools.getBoundingClientRect();
+    const width = Math.max(180, Math.min(300, pr.width - 16));
+    pop.style.width = Math.round(width) + 'px';
+    pop.style.left = Math.round(Math.max(8, Math.min(pr.width - width - 8, (pr.width - width) / 2))) + 'px';
+    pop.style.bottom = Math.round(Math.max(8, pr.bottom - tr.top + 6)) + 'px';
+  }
+  document.addEventListener('pointerdown', event => {
+    const pop = document.getElementById('outfitOpacityPopover');
+    if (!pop || pop.hidden) return;
+    const btn = document.getElementById('outfitOpacityToggle');
+    const target = event.target;
+    if ((btn && target && btn.contains(target)) || (target && pop.contains(target))) return;
+    closeOutfitOpacityPopover();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const pop = document.getElementById('outfitOpacityPopover');
+    if (!pop || pop.hidden) return;
+    closeOutfitOpacityPopover({ focusButton: true });
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  window.addEventListener('resize', () => { positionOutfitOpacityPopover(); });
+
   function renderPieceTools() {
     const tools = $('#outfitPieceTools');
     tools.replaceChildren();
+    removeOutfitOpacityPopover();
     if (!editorState) return;
     const index = editorState.selectedIndex;
     const piece = index !== null && index >= 0 ? editorState.draft.items[index] : null;
@@ -1768,27 +2605,98 @@
     const output = document.createElement('output');
     output.id = 'outfitOpacityValue';
     output.textContent = Math.round(opacity) + '%';
-    range.oninput = () => {
+    const initialPct = Math.round(opacity);
+    const fsBtn = document.createElement('button');
+    fsBtn.type = 'button';
+    fsBtn.id = 'outfitOpacityToggle';
+    fsBtn.className = 'outfit-opacity-fs-btn';
+    fsBtn.dataset.action = 'opacity';
+    fsBtn.setAttribute('aria-haspopup', 'dialog');
+    fsBtn.setAttribute('aria-expanded', 'false');
+    fsBtn.setAttribute('aria-controls', 'outfitOpacityPopover');
+    fsBtn.textContent = '透明度 ' + initialPct + '%';
+    fsBtn.setAttribute('aria-label', '调整透明度，当前 ' + initialPct + '%');
+    const popover = document.createElement('div');
+    popover.id = 'outfitOpacityPopover';
+    popover.className = 'outfit-opacity-popover';
+    popover.hidden = true;
+    popover.setAttribute('role', 'dialog');
+    popover.setAttribute('aria-label', '调整单件透明度');
+    const popHead = document.createElement('div');
+    popHead.className = 'outfit-opacity-pop-head';
+    const popLabel = document.createElement('label');
+    popLabel.setAttribute('for', 'outfitOpacityFs');
+    popLabel.textContent = '透明度';
+    const fsOutput = document.createElement('output');
+    fsOutput.id = 'outfitOpacityFsValue';
+    fsOutput.setAttribute('for', 'outfitOpacityFs');
+    fsOutput.textContent = initialPct + '%';
+    popHead.append(popLabel, fsOutput);
+    const fsRow = document.createElement('div');
+    fsRow.className = 'outfit-opacity-pop-range';
+    const fsRange = document.createElement('input');
+    fsRange.type = 'range';
+    fsRange.id = 'outfitOpacityFs';
+    fsRange.min = '0';
+    fsRange.max = '100';
+    fsRange.step = '1';
+    fsRange.value = String(initialPct);
+    fsRange.setAttribute('aria-label', '单件透明度百分比');
+    fsRow.append(fsRange);
+    const popEnds = document.createElement('small');
+    popEnds.className = 'outfit-opacity-pop-ends';
+    popEnds.textContent = '0% 完全透明 · 100% 完全可见';
+    popover.append(popHead, fsRow, popEnds);
+    const applyOpacityValue = raw => {
       if (!editorState) return;
       lastTap = null;
       const currentIndex = editorState.selectedIndex;
       if (currentIndex === null || currentIndex < 0) return;
       const current = editorState.draft.items[currentIndex];
       if (!current || !pieceAvailable(current)) return;
-      const value = clamp(Number(range.value), 0, 100);
+      const value = clamp(Number(raw), 0, 100);
       if (!Number.isFinite(value)) return;
       current.opacity = value;
-      output.textContent = Math.round(value) + '%';
+      const pct = Math.round(value);
+      output.textContent = pct + '%';
+      fsOutput.textContent = pct + '%';
+      fsBtn.textContent = '透明度 ' + pct + '%';
+      fsBtn.setAttribute('aria-label', '调整透明度，当前 ' + pct + '%');
+      if (range.value !== String(pct)) range.value = String(pct);
+      if (fsRange.value !== String(pct)) fsRange.value = String(pct);
       applyPieceStyle(currentIndex);
       renderEditorCover();
       renderLayerList();
     };
+    range.oninput = () => applyOpacityValue(range.value);
+    fsRange.oninput = () => applyOpacityValue(fsRange.value);
     opacityLabel.append(opacityTitle, range, output);
     const ends = document.createElement('small');
     ends.className = 'opacity-ends';
     ends.textContent = '0% 完全透明（看不见） · 100% 完全可见（不透明）';
     opacityBox.append(opacityLabel, ends);
     tools.append(opacityBox);
+    fsBtn.onclick = () => {
+      if (!editorDialog || !editorDialog.classList.contains('editor-fullscreen')) return;
+      const livePop = document.getElementById('outfitOpacityPopover');
+      const liveBtn = document.getElementById('outfitOpacityToggle');
+      if (!livePop || !liveBtn) return;
+      if (!livePop.hidden) {
+        closeOutfitOpacityPopover();
+        return;
+      }
+      const pct = Math.round(pieceOpacity(editorState.draft.items[editorState.selectedIndex]));
+      fsRange.value = String(pct);
+      fsOutput.textContent = pct + '%';
+      fsBtn.textContent = '透明度 ' + pct + '%';
+      livePop.hidden = false;
+      liveBtn.setAttribute('aria-expanded', 'true');
+      positionOutfitOpacityPopover();
+      try { fsRange.focus({ preventScroll: true }); } catch { try { fsRange.focus(); } catch { /* 忽略聚焦失败 */ } }
+    };
+    tools.append(fsBtn);
+    const popHost = editorDialog.querySelector('.editor-canvas-pane') || editorDialog;
+    popHost.appendChild(popover);
 
     if (canCutoutPiece(piece, item)) {
       const hasOverride = isImagePiece(piece)
@@ -1941,13 +2849,18 @@
       canvasNodes: [missing, boardWrap, pieceTools],
       toolsNodes: [nameLabel, noteField, coverRow, hint, layerPanel, extraTools].filter(Boolean),
       ratio: 56,
-      onLayout: () => scheduleFitEditorBoard(),
+      onLayout: () => {
+        scheduleFitEditorBoard();
+        positionOutfitOpacityPopover();
+      },
       onFullscreen: (on, refs) => {
+        closeOutfitOpacityPopover();
         if (extraTools) {
           if (on) refs.canvasPane.appendChild(extraTools);
           else refs.toolsPane.appendChild(extraTools);
         }
         scheduleFitEditorBoard();
+        requestAnimationFrame(() => positionOutfitOpacityPopover());
       },
     });
     return outfitShell;
@@ -2402,6 +3315,7 @@
         items,
         cover: draft.cover,
         groupIds: Array.isArray(draft.groupIds) ? draft.groupIds.slice() : [],
+        wornPhotos: Array.isArray(draft.wornPhotos) ? draft.wornPhotos.slice() : [],
         createdAt: draft.createdAt,
         updatedAt: Date.now(),
       });
@@ -2429,6 +3343,7 @@
     gesture = null;
     lastTap = null;
     if (editorState) editorState.pendingTap = null;
+    removeOutfitOpacityPopover();
   });
 
   async function deleteOutfitFlow(outfit, fromEditor) {
@@ -3165,6 +4080,7 @@
       cover.append(img);
       body.append(cover);
     }
+    body.append(buildWornAlbumSection('outfit', outfit.id, outfit.wornPhotos));
     const pieces = Array.isArray(outfit.items) ? outfit.items : [];
     const availableLinked = pieces.filter(piece => !isImagePiece(piece) && itemById(piece.itemId));
     const imagePieces = pieces.filter(isImagePiece);
@@ -3297,6 +4213,7 @@
       if (detailDialog.open && detailItemId) renderItemDetail();
       return;
     }
+    if (viewOutfitId) wornManaging.delete('outfit:' + viewOutfitId);
     viewOutfitId = outfit.id;
     renderOutfitView(outfit);
     if (!viewDialog.open) viewDialog.showModal();
@@ -3308,6 +4225,7 @@
   });
   viewDialog.addEventListener('close', () => {
     if (viewDialog.open) return;
+    if (viewOutfitId) wornManaging.delete('outfit:' + viewOutfitId);
     viewOutfitId = null;
     if (detailDialog.open && detailItemId) renderItemDetail();
   });

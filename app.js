@@ -449,9 +449,20 @@ function matches(item) {
 function card(item) {
   const el=document.createElement('article');
   el.className='card';
-  const open=button('',null,()=>window.openItemDetail(item));
+  el.dataset.itemId=item.id;
+  const open=document.createElement('div');
   open.className='open';
-  open.innerHTML='<span class="picture"></span><span class="info"><strong></strong><span class="meta"></span><i class="swatch"></i></span>';
+  open.setAttribute('role','button');
+  open.setAttribute('tabindex','0');
+  open.innerHTML='<span class="picture"></span><span class="info"><span class="name-line"><strong></strong></span><span class="meta"></span><i class="swatch"></i></span>';
+  open.onclick=()=>window.openItemDetail(item);
+  open.onkeydown=event=>{
+    if (event.target!==open) return;
+    if (event.key==='Enter'||event.key===' ') {
+      event.preventDefault();
+      window.openItemDetail(item);
+    }
+  };
   open.firstChild.append(picture(itemDisplaySrc(item)));
   open.querySelector('strong').textContent=item.name;
   open.querySelector('.meta').textContent=item.category+' · '+item.type;
@@ -459,7 +470,9 @@ function card(item) {
   swatch.hidden=!item.color;
   swatch.style.background=colors[item.color];
   swatch.title=item.color;
-  const like=button('', 'heart', async()=>{
+  const like=button('', 'heart', async event=>{
+    if (event) event.stopPropagation();
+    if (like.disabled) return;
     like.disabled=true;
     try {
       await window.wardrobeStore.save({...item,favorite:!item.favorite});
@@ -467,14 +480,16 @@ function card(item) {
       render();
     } catch (error) {
       like.disabled=false;
-      toast(error.message);
+      toast(error && error.message ? error.message : '更新收藏失败，请重试');
     }
   });
+  like.type='button';
   like.className='like';
   like.setAttribute('aria-pressed',item.favorite);
   like.title=(item.favorite?'取消收藏':'收藏')+'「'+item.name+'」';
   like.setAttribute('aria-label',like.title);
-  el.append(open,like);
+  open.querySelector('.name-line').append(like);
+  el.append(open);
   return el;
 }
 function mark(button,selected) {
@@ -1314,3 +1329,46 @@ if (document.documentElement.dataset.iosGate === 'on') {
     return false;
   });
 }
+
+/* a4：全局禁止网页本身双指/双击缩放；页面滚动与局部手势（搭配画布、抠图、裁剪、上身大图）保留 */
+(function setupGlobalGestureGuards(){
+  const localSelector = '.outfit-board, #outfitBoard, .outfit-piece, #cutoutViewport, #cutoutCanvas, #cutoutDialog .cutout-stage, #cropView, #cropImage, #wornViewerStage, .worn-viewer-stage, .worn-viewer-frame';
+  const isLocalZoomTarget = target => Boolean(target && typeof target.closest === 'function' && target.closest(localSelector));
+  let lastTap = 0, lastX = 0, lastY = 0;
+  document.addEventListener('touchend', event => {
+    // Rapid tool taps and local image gestures must still produce clicks.
+    if (isLocalZoomTarget(event.target) || event.target.closest?.('button, a, input, textarea, select, label, [role="button"], [contenteditable]')) {
+      lastTap = 0;
+      return;
+    }
+    if (event.touches && event.touches.length) return;
+    const changed = event.changedTouches;
+    if (!changed || changed.length !== 1) return;
+    const t = changed[0];
+    const now = Date.now();
+    if (now - lastTap <= 350 && Math.hypot(t.clientX - lastX, t.clientY - lastY) <= 36) {
+      event.preventDefault();
+      lastTap = 0;
+    } else {
+      lastTap = now; lastX = t.clientX; lastY = t.clientY;
+    }
+  }, { passive: false });
+  document.addEventListener('touchstart', event => {
+    if (event.touches && event.touches.length > 1 && !isLocalZoomTarget(event.target)) event.preventDefault();
+  }, { passive: false });
+  document.addEventListener('touchmove', event => {
+    if (event.touches && event.touches.length > 1 && !isLocalZoomTarget(event.target)) event.preventDefault();
+  }, { passive: false });
+  const preventGesture = event => { if (event.cancelable) event.preventDefault(); };
+  document.addEventListener('gesturestart', preventGesture, { passive: false });
+  document.addEventListener('gesturechange', preventGesture, { passive: false });
+  document.addEventListener('wheel', event => {
+    if (event.ctrlKey && !isLocalZoomTarget(event.target)) {
+      event.preventDefault();
+      lastTap = 0;
+    }
+  }, { passive: false });
+  document.addEventListener('dblclick', event => {
+    if (event.cancelable && !isLocalZoomTarget(event.target)) event.preventDefault();
+  }, { passive: false });
+})();

@@ -1,6 +1,6 @@
 /*
  * 衣序 · 穿搭日历与闲置统计（wear.js）
- * 本地日期补记单件/整套穿搭，可修改/删除；记录衣物 ID 与名称快照；同件每天只记一次。
+ * 本地日期记录单件/整套穿搭，可修改/删除；记录衣物 ID 与名称快照；允许同日重复/重叠记录，统计与闲置按同件同日一次计算。
  * 闲置天数默认 30 天可调；从未记录过的衣物在「闲置」页单独列出。全部离线运行。
  */
 (() => {
@@ -169,8 +169,8 @@ function itemImage(item) {
         </div>
         <div id="wearDayList" class="wear-day-list"></div>
         <div class="wear-day-actions">
-          <button type="button" id="wearAddItem" class="primary">补记单件</button>
-          <button type="button" id="wearAddOutfit">补记整套</button>
+          <button type="button" id="wearAddItem" class="wear-record-btn">${typeof window.icon === 'function' ? window.icon('hanger') : ''}<span>记录单件</span></button>
+          <button type="button" id="wearAddOutfit" class="wear-record-btn">${typeof window.icon === 'function' ? window.icon('outfit') : ''}<span>记录整套</span></button>
         </div>
         <p id="wearStatus" class="note" role="status"></p>
       </div>
@@ -496,7 +496,7 @@ function itemImage(item) {
     if (!dayRecords.length) {
       const empty = document.createElement('p');
       empty.className = 'note wear-day-empty';
-      empty.textContent = '可在这一天补记单件衣物或一整套搭配。';
+      empty.textContent = '可在这一天记录单件衣物或一整套搭配。';
       list.append(empty);
       return;
     }
@@ -672,7 +672,7 @@ function itemImage(item) {
     return showPage(activeTab);
   }
 
-  /* -------------------------------- 补记选择 -------------------------------- */
+  /* -------------------------------- 记录选择 -------------------------------- */
 
   function ensurePickerDialog() {
     if (pickerDialog) return pickerDialog;
@@ -754,7 +754,7 @@ function itemImage(item) {
     list.replaceChildren();
     list.classList.toggle('wear-outfit-list', mode === 'outfit');
     dlg.querySelector('#wearPickerTitle').textContent = mode === 'outfit' ? '选择整套搭配' : '选择单件衣物';
-    dlg.querySelector('#wearPickerTip').textContent = '记录在 ' + selectedDate + '；同件衣物每天只能记录一次。';
+    dlg.querySelector('#wearPickerTip').textContent = '记录在 ' + selectedDate + '；可重复记录，统计与闲置按同件同日一次计算。';
     if (mode === 'item') {
       const items = [...dataItems].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       if (!items.length) {

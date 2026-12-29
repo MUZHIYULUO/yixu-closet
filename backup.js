@@ -341,7 +341,7 @@
           html += '<p>将补充 ' + outfitGroups.length + ' 个搭配分组，不会覆盖本机已有分组与搭配。</p>';
         }
         if (wears.length) {
-          html += '<p>将补充 ' + wears.length + ' 条穿搭日历记录；已有或同日同衣物冲突的记录会跳过。</p>';
+          html += '<p>将补充 ' + wears.length + ' 条穿搭日历记录；本机已有的同编号记录会跳过。</p>';
         }
         let message = '';
         if (rows.length) message += '已导入 ' + rows.length + ' 件衣物';
