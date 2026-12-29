@@ -574,6 +574,7 @@
 
   window.openFilter = () => {
     const mode = state.page === PAGE_OUTFITS ? 'outfits' : (state.page === PAGE_FAVORITES ? 'favorites' : 'wardrobe');
+    if (mode === 'outfits') return;
     if (typeof window.openYixuFilter !== 'function') return;
     window.openYixuFilter({
       mode,

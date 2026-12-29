@@ -1091,20 +1091,14 @@
       chip.textContent = text;
       chip.setAttribute('aria-pressed', String(active));
       chip.onclick = () => {
-        if (window.setOutfitGroupFilter) window.setOutfitGroupFilter(id);
+        if (window.toggleOutfitGroupFilter) window.toggleOutfitGroupFilter(id);
+        else if (window.setOutfitGroupFilter) window.setOutfitGroupFilter(id);
       };
       return chip;
     };
     scroll.append(makeChip('', '全部'));
     for (const group of groups) scroll.append(makeChip(group.id, group.name));
     bar.append(scroll);
-    const manage = document.createElement('button');
-    manage.type = 'button';
-    manage.id = 'outfitManageGroups';
-    manage.className = 'pale-btn outfit-manage-groups';
-    manage.textContent = '管理分组';
-    manage.onclick = () => openOutfitGroupManager();
-    bar.append(manage);
     return bar;
   }
 
@@ -1292,6 +1286,8 @@
   window.renderOutfitsPage = outfits => {
     const box = $('#outfitsView');
     box.replaceChildren();
+    const manageBtn = document.getElementById('outfitManageGroups');
+    if (manageBtn) manageBtn.onclick = () => openOutfitGroupManager();
     const groupBar = renderOutfitGroupBar();
     box.append(groupBar);
     revealActiveGroupChip(groupBar);

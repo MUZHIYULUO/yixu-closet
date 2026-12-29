@@ -574,10 +574,19 @@ function render() {
     syncViewMenu();
   }
   const appliedBox=$('#applied');
-  appliedBox.hidden=!(itemPage||outfitsPage);
-  renderFilterTags(appliedBox, filterMode, state, ()=>render());
+  if (outfitsPage) {
+    appliedBox.hidden=true;
+    appliedBox.replaceChildren();
+  } else {
+    appliedBox.hidden=!itemPage;
+    renderFilterTags(appliedBox, filterMode, state, ()=>render());
+  }
   const filterActive=filterIsActive(filterMode, state)||Boolean(state.query && state.query.trim());
-  $('#filter').classList.toggle('active',filterActive);
+  const filterBtn=$('#filter');
+  filterBtn.hidden=outfitsPage;
+  filterBtn.classList.toggle('active',filterActive);
+  const manageBtn=$('#outfitManageGroups');
+  if (manageBtn) manageBtn.hidden=!outfitsPage;
   $('#items').hidden=!itemPage;
   $('#outfitsView').hidden=!outfitsPage;
   const calendarEl=$('#calendarPage');
@@ -683,6 +692,12 @@ async function reloadCategories(tree) {
 }
 window.reloadCategories = reloadCategories;
 window.setOutfitGroupFilter = id => { state.outfitGroupIds = id ? [id] : []; render(); };
+window.toggleOutfitGroupFilter = id => {
+  const current=Array.isArray(state.outfitGroupIds)?state.outfitGroupIds:[];
+  if (!id) state.outfitGroupIds=[];
+  else state.outfitGroupIds=current.includes(id)?current.filter(x=>x!==id):[...current,id];
+  render();
+};
 
 $('#query').oninput=e=>{state.query=e.target.value;render()};
 $('#add').onclick=()=>{

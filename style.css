@@ -221,6 +221,12 @@ input::placeholder { color: var(--muted); opacity: .8; }
   font-size: 14px; gap: 5px; border: 1px solid transparent;
 }
 #filter:hover, #filter.active { background: var(--soft); color: var(--accent); font-weight: 600; }
+#outfitManageGroups {
+  height: 38px; padding: 0 12px; border-radius: 14px; color: var(--ink);
+  font-size: 14px; background: transparent; border: 1px solid transparent;
+}
+#outfitManageGroups:hover { background: var(--soft); color: var(--accent); font-weight: 600; }
+#filter[hidden], #outfitManageGroups[hidden] { display: none !important; }
 .views {
   height: 38px; padding: 3px; gap: 2px; border-radius: 14px;
   background: var(--surface-2);
@@ -924,6 +930,15 @@ legend { color: var(--ink); font-size: 13px; font-weight: 500; }
   .toolbar #filter:hover, .toolbar #filter.active { background: var(--soft); color: var(--accent); font-weight: 600; }
   .toolbar #filter:hover span, .toolbar #filter.active span { color: var(--accent); }
   .toolbar #filter:focus-visible, .toolbar .views button:focus-visible { outline-offset: -2px; }
+  .toolbar #outfitManageGroups {
+    flex: 1 1 0; min-width: 0; width: auto; height: 38px;
+    margin: 0; padding: 0; border: 0; border-radius: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 6px; background: transparent; color: var(--ink);
+    font-size: 14px; font-weight: 500;
+  }
+  .toolbar #outfitManageGroups:hover { background: var(--soft); color: var(--accent); font-weight: 600; }
+  .toolbar #outfitManageGroups:focus-visible { outline-offset: -2px; }
   .toolbar .views {
     flex: 0 0 90px; height: 38px; padding: 0; gap: 2px;
     align-items: center; justify-content: center;
