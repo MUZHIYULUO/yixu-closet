@@ -1081,13 +1081,15 @@
     scroll.setAttribute('role', 'group');
     scroll.setAttribute('aria-label', '搭配分组筛选');
     const groups = Array.isArray(state.outfitGroups) ? state.outfitGroups : [];
+    const selectedGroups = Array.isArray(state.outfitGroupIds) ? state.outfitGroupIds : [];
     const makeChip = (id, text) => {
       const chip = document.createElement('button');
       chip.type = 'button';
-      chip.className = 'outfit-group-chip' + ((state.outfitGroup || '') === id ? ' active' : '');
+      const active = id ? selectedGroups.includes(id) : selectedGroups.length === 0;
+      chip.className = 'outfit-group-chip' + (active ? ' active' : '');
       chip.dataset.groupId = id;
       chip.textContent = text;
-      chip.setAttribute('aria-pressed', String((state.outfitGroup || '') === id));
+      chip.setAttribute('aria-pressed', String(active));
       chip.onclick = () => {
         if (window.setOutfitGroupFilter) window.setOutfitGroupFilter(id);
       };
@@ -1295,7 +1297,7 @@
     revealActiveGroupChip(groupBar);
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => revealActiveGroupChip(groupBar));
     const list = [...outfits];
-    const hasActiveFilter = Boolean(state.query || state.outfitGroup || (state.subIds && state.subIds.length) || (state.colors && state.colors.length) || (state.filterCounts && state.filterCounts.length));
+    const hasActiveFilter = Boolean(state.query || (state.outfitGroupIds && state.outfitGroupIds.length) || (state.subIds && state.subIds.length) || (state.colors && state.colors.length) || (state.filterCounts && state.filterCounts.length));
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'outfits-empty';
@@ -1312,7 +1314,7 @@
       action.onclick = () => {
         if (hasActiveFilter) {
           state.query = '';
-          state.outfitGroup = '';
+          state.outfitGroupIds = [];
           state.subIds = [];
           state.colors = [];
           state.filterCounts = [];

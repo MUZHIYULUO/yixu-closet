@@ -131,7 +131,7 @@ function itemDisplaySrc(item) {
 window.itemDisplaySrc = itemDisplaySrc;
 
 let categoryTree = [];
-const state = {items:[], outfits:[], outfitGroups:[], outfitGroup:'', page:PAGE_ALL, subIds:[], colors:[], size:'', query:'', filterCounts:[], itemSort:'new', outfitSort:'updated', itemView:'grid3', outfitView:'grid3'};
+const state = {items:[], outfits:[], outfitGroups:[], outfitGroupIds:[], page:PAGE_ALL, subIds:[], colors:[], size:'', query:'', filterCounts:[], itemSort:'new', outfitSort:'updated', itemView:'grid3', outfitView:'grid3'};
 function normalizeViewKey(value) {
   if (['grid2','grid3','list','large'].includes(value)) return value;
   if (value === 'grid') return 'grid3';
@@ -189,6 +189,7 @@ function reconcileState() {
     state.colors = [];
     state.size = '';
     state.filterCounts = [];
+    state.outfitGroupIds = [];
   } else if (state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES && state.page !== PAGE_OUTFITS) {
     const top = topById(state.page);
     if (!top) {
@@ -199,12 +200,12 @@ function reconcileState() {
   state.subIds = [...new Set(Array.isArray(state.subIds) ? state.subIds : [])].filter(id => subById(id));
   state.colors = [...new Set(Array.isArray(state.colors) ? state.colors : [])].filter(name => Object.prototype.hasOwnProperty.call(colors, name));
   state.filterCounts = [...new Set(Array.isArray(state.filterCounts) ? state.filterCounts : [])].filter(key => ['0','1','2','3','4','5+'].includes(key));
-  if (state.outfitGroup && !state.outfitGroups.some(group => group.id === state.outfitGroup)) state.outfitGroup = '';
+  state.outfitGroupIds = [...new Set(Array.isArray(state.outfitGroupIds) ? state.outfitGroupIds : [])].filter(id => state.outfitGroups.some(group => group.id === id));
 }
 function reset(page) {
   Object.assign(state,{
     page: page || PAGE_ALL,
-    subIds:[], colors:[], size:'', query:'', outfitGroup:'', filterCounts:[], itemSort:'new'
+    subIds:[], colors:[], size:'', query:'', outfitGroupIds:[], filterCounts:[], itemSort:'new'
   });
   reconcileState();
   $('#query').value='';
@@ -250,12 +251,14 @@ function cloneFilter(source) {
     colors: Array.isArray(f.colors) ? f.colors.slice() : [],
     size: typeof f.size === 'string' ? f.size : '',
     filterCounts: Array.isArray(f.filterCounts) ? f.filterCounts.slice() : [],
+    outfitGroupIds: Array.isArray(f.outfitGroupIds) ? f.outfitGroupIds.slice() : [],
   };
 }
 function clearFilterFields(f, mode) {
   f.subIds = [];
   f.colors = [];
   f.filterCounts = [];
+  f.outfitGroupIds = [];
   if (mode !== 'outfits' && mode !== 'picker') f.size = '';
 }
 function itemSubId(item) {
@@ -295,7 +298,8 @@ function outfitCountValue(outfit, itemMap) { return outfitLinked(outfit, itemMap
 function outfitMatchesState(outfit, f, includeGroup, itemMap) {
   const filter = f || state;
   const query = (state.query || '').toLowerCase().trim();
-  if (includeGroup !== false && state.outfitGroup && !(outfit.groupIds || []).includes(state.outfitGroup)) return false;
+  const groupIds = includeGroup !== false && Array.isArray(filter.outfitGroupIds) ? filter.outfitGroupIds : [];
+  if (groupIds.length && !(outfit.groupIds || []).some(id => groupIds.includes(id))) return false;
   if (query) {
     const haystack = [outfit.name || '', outfit.note || ''].join(' ').toLowerCase();
     if (!haystack.includes(query)) return false;
@@ -322,8 +326,9 @@ function compareOutfits(a, b, itemMap) {
 }
 function filterIsActive(mode, f) {
   const filter = f || state;
+  if (mode === 'outfits') return Boolean(filter.outfitGroupIds && filter.outfitGroupIds.length);
   if (filter.subIds.length || filter.colors.length) return true;
-  if (mode === 'outfits' || mode === 'picker') return mode === 'outfits' && filter.filterCounts.length > 0;
+  if (mode === 'picker') return false;
   return Boolean(filter.size) || filter.filterCounts.length > 0;
 }
 function renderFilterTags(container, mode, filter, onChange, onClearAll) {
@@ -331,7 +336,13 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
   const f = filter || state;
   container.replaceChildren();
   const tags = [];
-  if (mode !== 'wardrobe' && mode !== 'favorites') {
+  if (mode === 'outfits') {
+    for (const id of (f.outfitGroupIds || [])) {
+      const group = (state.outfitGroups || []).find(item => item.id === id);
+      if (!group) continue;
+      tags.push({ label: group.name, remove: () => { f.outfitGroupIds = (f.outfitGroupIds || []).filter(x => x !== id); } });
+    }
+  } else if (mode !== 'wardrobe' && mode !== 'favorites') {
     for (const id of (f.subIds || [])) {
       const found = subById(id);
       if (!found) continue;
@@ -343,11 +354,6 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
   }
   if ((mode === 'wardrobe' || mode === 'favorites') && f.size) {
     tags.push({ label: '尺码：' + f.size, remove: () => { f.size = ''; } });
-  }
-  if (mode === 'outfits') {
-    for (const key of (f.filterCounts || [])) {
-      tags.push({ label: key === '5+' ? '5 件及以上' : (key === '0' ? '0 件（纯图片）' : key + ' 件'), remove: () => { f.filterCounts = f.filterCounts.filter(x => x !== key); } });
-    }
   }
   container.hidden = tags.length === 0;
   if (!tags.length) return;
@@ -676,7 +682,7 @@ async function reloadCategories(tree) {
   render();
 }
 window.reloadCategories = reloadCategories;
-window.setOutfitGroupFilter = id => { state.outfitGroup = id || ''; render(); };
+window.setOutfitGroupFilter = id => { state.outfitGroupIds = id ? [id] : []; render(); };
 
 $('#query').oninput=e=>{state.query=e.target.value;render()};
 $('#add').onclick=()=>{
@@ -889,6 +895,41 @@ function openYixuFilter(options) {
   }
   function renderBody() {
     body.replaceChildren();
+    if (mode === 'outfits') {
+      const groups = Array.isArray(state.outfitGroups) ? state.outfitGroups : [];
+      const groupSection = document.createElement('section');
+      groupSection.className = 'uf-section';
+      const groupTitle = document.createElement('h3');
+      groupTitle.textContent = '搭配分组';
+      const groupTip = document.createElement('p');
+      groupTip.className = 'note uf-tip';
+      groupTip.textContent = groups.length ? '可多选分组；只显示属于任一所选分组的搭配。' : '还没有自定义分组，可在搭配页点「管理分组」创建。';
+      const groupRow = document.createElement('div');
+      groupRow.className = 'uf-groups';
+      for (const group of groups) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'uf-group';
+        b.dataset.groupId = group.id;
+        b.textContent = group.name;
+        const sync = () => {
+          const on = draft.outfitGroupIds.includes(group.id);
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', String(on));
+        };
+        b.onclick = () => {
+          if (draft.outfitGroupIds.includes(group.id)) draft.outfitGroupIds = draft.outfitGroupIds.filter(id => id !== group.id);
+          else draft.outfitGroupIds.push(group.id);
+          sync();
+          updateCount();
+        };
+        sync();
+        groupRow.append(b);
+      }
+      groupSection.append(groupTitle, groupTip, groupRow);
+      body.append(groupSection);
+      return;
+    }
     const catSection=document.createElement('section');
     catSection.className='uf-section';
     const catTitle=document.createElement('h3');

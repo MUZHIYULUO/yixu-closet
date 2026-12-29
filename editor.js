@@ -588,10 +588,17 @@
         return state.items.filter(item => onPage(item, state.page) && itemFilterMatch(item, { ...draft, query: state.query }, true)).length;
       },
       onApply: draft => {
-        state.subIds = draft.subIds;
-        state.colors = draft.colors;
-        state.filterCounts = mode === 'outfits' ? draft.filterCounts : [];
-        if (mode !== 'outfits') state.size = draft.size;
+        if (mode === 'outfits') {
+          state.subIds = [];
+          state.colors = [];
+          state.filterCounts = [];
+          state.outfitGroupIds = Array.isArray(draft.outfitGroupIds) ? draft.outfitGroupIds.slice() : [];
+        } else {
+          state.subIds = draft.subIds;
+          state.colors = draft.colors;
+          state.filterCounts = [];
+          state.size = draft.size;
+        }
         if (mode !== 'outfits' && state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES) {
           const top = topById(state.page);
           if (top && state.subIds.some(id => {
