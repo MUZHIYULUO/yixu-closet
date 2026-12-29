@@ -1993,17 +1993,25 @@ main.settings-page header { margin-bottom: 2px; }
   color: var(--ink); font-size: 13px;
 }
 .picker-search-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.picker-filter-search { flex: 1 1 auto; min-width: 0; }
+.picker-filter-search { position: relative; flex: 1 1 auto; min-width: 0; }
 .picker-filter-search > span { display: none; }
 .picker-filter-search input {
   width: 100%; height: 36px; padding: 0 10px; border-radius: 11px;
   border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px;
+}
+.picker-filter-search.has-value input { padding-right: 34px; }
+.picker-search-clear {
+  position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; min-height: 28px;
+  padding: 0; border-radius: 50%; background: var(--surface-2); color: var(--muted);
+  font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
 }
 .picker-filter-clear {
   flex: none; width: auto; height: 36px; min-height: 36px; padding: 0 12px;
   border-radius: 11px; background: var(--soft); color: var(--accent);
   font-size: 12px; font-weight: 600; white-space: nowrap;
 }
+.picker-filter-clear[hidden], .picker-search-clear[hidden], #outfitPickTags[hidden] { display: none !important; }
+#outfitPickFilterBtn.active { background: var(--accent); color: var(--accent-ink); }
 .picker-filter-info { flex: 0 0 auto; margin: 0 0 6px; font-size: 12px; line-height: 1.4; min-height: 0; }
 .picker-filter-info:empty { display: none; }
 .picker-empty { display: grid; justify-items: center; gap: 10px; padding: 22px 12px; text-align: center; }
@@ -2073,6 +2081,13 @@ main.settings-page header { margin-bottom: 2px; }
 .picker-search-row { display: flex; gap: 6px; align-items: center; }
 .picker-tags { margin: 0; padding: 1px 1px 3px; }
 .picker-tags button { font-size: 12px; padding: 4px 10px; }
+#outfitPickTags {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; max-height: 36px; margin: 0; padding: 1px 1px 3px;
+}
+#outfitPickTags::-webkit-scrollbar { display: none; }
+#outfitPickTags .applied-tag { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .unified-filter-dialog[open] { display: flex; flex-direction: column; width: min(690px, 100vw); max-height: 90dvh; padding: 18px 20px; gap: 10px; border-radius: 22px; background: var(--surface); color: var(--ink); }
 .unified-filter-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: grid; gap: 16px; padding: 2px 2px 8px; }
 .uf-section h3 { margin: 0 0 4px; font-size: 15px; }
@@ -2099,6 +2114,13 @@ main.settings-page header { margin-bottom: 2px; }
 .uf-groups { display: flex; flex-wrap: wrap; gap: 7px; }
 .uf-group { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 13px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; white-space: nowrap; }
 .uf-group.active { border-color: var(--accent); background: var(--soft); color: var(--accent); font-weight: 600; }
+.uf-picker-tops { display: flex; flex-wrap: wrap; gap: 7px; }
+.uf-subdetails { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.uf-subdetails > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 4px 0; list-style: none; }
+.uf-subdetails > summary::-webkit-details-marker { display: none; }
+.uf-subdetails > summary::before { content: '▸ '; }
+.uf-subdetails[open] > summary::before { content: '▾ '; }
+.uf-subdetails .uf-tree { margin-top: 8px; }
 .uf-size-label input { width: 100%; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .uf-counts { display: flex; flex-wrap: wrap; gap: 7px; }
 .uf-count { height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; }

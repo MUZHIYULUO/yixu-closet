@@ -344,6 +344,16 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
     }
   } else if (mode !== 'wardrobe' && mode !== 'favorites') {
     for (const id of (f.subIds || [])) {
+      if (id === '__uncategorized__') {
+        tags.push({ label: '未分类', remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
+        continue;
+      }
+      if (typeof id === 'string' && id.startsWith('top:')) {
+        const top = topById(id.slice(4));
+        if (!top) continue;
+        tags.push({ label: top.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
+        continue;
+      }
       const found = subById(id);
       if (!found) continue;
       tags.push({ label: found.top.name + ' · ' + found.sub.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
@@ -368,13 +378,15 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
     b.onclick = () => { tag.remove(); onChange && onChange(); };
     container.append(b);
   }
-  const clear = document.createElement('button');
-  clear.type = 'button';
-  clear.className = 'applied-clear';
-  clear.textContent = '清空';
-  clear.title = '清空全部筛选条件';
-  clear.onclick = () => { clearFilterFields(f, mode); if (onClearAll) onClearAll(); else if (onChange) onChange(); };
-  container.append(clear);
+  if (mode !== 'picker') {
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'applied-clear';
+    clear.textContent = '清空';
+    clear.title = '清空全部筛选条件';
+    clear.onclick = () => { clearFilterFields(f, mode); if (onClearAll) onClearAll(); else if (onChange) onChange(); };
+    container.append(clear);
+  }
 }
 function button(label, symbol, callback) {
   const b=document.createElement('button');
@@ -1023,6 +1035,67 @@ function openYixuFilter(options) {
       tree.append(box);
     }
     catSection.append(tree);
+    if (mode === 'picker') {
+      const quickSection = document.createElement('section');
+      quickSection.className = 'uf-section uf-picker-quick';
+      const quickTitle = document.createElement('h3');
+      quickTitle.textContent = '衣物种类';
+      const quickTip = document.createElement('p');
+      quickTip.className = 'note uf-tip';
+      quickTip.textContent = '点击大类直接筛选，可多选；也可展开下方按小类细选。';
+      const quickRow = document.createElement('div');
+      quickRow.className = 'uf-picker-tops';
+      for (const top of categoryTree) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'uf-group uf-picker-top';
+        b.dataset.topId = top.id;
+        b.textContent = top.name;
+        const token = 'top:' + top.id;
+        const sync = () => {
+          const on = draft.subIds.includes(token);
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', String(on));
+        };
+        b.onclick = () => {
+          if (draft.subIds.includes(token)) draft.subIds = draft.subIds.filter(id => id !== token);
+          else draft.subIds.push(token);
+          sync();
+          updateCount();
+        };
+        sync();
+        quickRow.append(b);
+      }
+      const uncat = document.createElement('button');
+      uncat.type = 'button';
+      uncat.className = 'uf-group uf-picker-uncat';
+      uncat.dataset.uncategorized = '1';
+      uncat.textContent = '未分类';
+      const syncUncat = () => {
+        const on = draft.subIds.includes('__uncategorized__');
+        uncat.classList.toggle('active', on);
+        uncat.setAttribute('aria-pressed', String(on));
+      };
+      uncat.onclick = () => {
+        if (draft.subIds.includes('__uncategorized__')) draft.subIds = draft.subIds.filter(id => id !== '__uncategorized__');
+        else draft.subIds.push('__uncategorized__');
+        syncUncat();
+        updateCount();
+      };
+      syncUncat();
+      quickRow.append(uncat);
+      quickSection.append(quickTitle, quickTip, quickRow);
+      body.append(quickSection);
+      if (topHasChildren()) body.append(renderColorSection());
+      const details = document.createElement('details');
+      details.className = 'uf-subdetails';
+      details.open = (draft.subIds || []).some(id => Boolean(subById(id)));
+      const summary = document.createElement('summary');
+      summary.textContent = '按小类细选（可选）';
+      details.append(summary, tree);
+      body.append(details);
+      return;
+    }
     body.append(catSection);
     if (topHasChildren()) body.append(renderColorSection());
     if (mode==='wardrobe' || mode==='favorites') body.append(renderSizeSection());
