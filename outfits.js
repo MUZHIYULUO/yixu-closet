@@ -4080,7 +4080,6 @@
       cover.append(img);
       body.append(cover);
     }
-    body.append(buildWornAlbumSection('outfit', outfit.id, outfit.wornPhotos));
     const pieces = Array.isArray(outfit.items) ? outfit.items : [];
     const availableLinked = pieces.filter(piece => !isImagePiece(piece) && itemById(piece.itemId));
     const imagePieces = pieces.filter(isImagePiece);
@@ -4103,6 +4102,7 @@
       warn.textContent = '有 ' + missing + ' 件衣物已不存在，已在上方布局中忽略；其余衣物与搭配记录不受影响。';
       body.append(warn);
     }
+    body.append(buildWornAlbumSection('outfit', outfit.id, outfit.wornPhotos));
     if (availableLinked.length) {
       const title = document.createElement('h3');
       title.textContent = '搭配单品（' + availableLinked.length + ' 件）';
