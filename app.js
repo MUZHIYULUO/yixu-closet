@@ -466,10 +466,11 @@ function card(item) {
   open.firstChild.append(picture(itemDisplaySrc(item)));
   open.querySelector('strong').textContent=item.name;
   const meta=open.querySelector('.meta');
-  const metaCat=document.createElement('span'); metaCat.className='meta-cat'; metaCat.textContent=item.category;
-  const metaSep=document.createElement('span'); metaSep.className='meta-sep'; metaSep.textContent=' · ';
-  const metaType=document.createElement('span'); metaType.className='meta-type'; metaType.textContent=item.type;
-  meta.append(metaCat, metaSep, metaType);
+  const metaType=document.createElement('span');
+  const itemType=(typeof item.type==='string'?item.type.trim():'');
+  metaType.className='meta-type'+(itemType?'':' is-fallback');
+  metaType.textContent=itemType||'未分类';
+  meta.append(metaType);
   const swatch=open.querySelector('.swatch');
   swatch.hidden=!item.color;
   swatch.style.background=colors[item.color];

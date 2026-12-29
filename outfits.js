@@ -1340,7 +1340,7 @@
       name.textContent = outfit.name;
       const meta = document.createElement('span');
       meta.className = 'outfit-card-meta';
-      meta.textContent = outfitPieceSummary(outfit).text;
+      meta.textContent = (typeof outfit.note === 'string' ? outfit.note.trim() : '') || '无备注';
       info.append(name, meta);
       card.append(info);
       card.onclick = () => openOutfitView(outfit.id);

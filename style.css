@@ -563,7 +563,7 @@ legend { color: var(--ink); font-size: 13px; font-weight: 500; }
 .outfit-thumb-empty { font-size: 12px; color: var(--muted); }
 .outfit-card-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0 4px; }
 .outfit-card-info strong { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.outfit-card-meta { font-size: 12px; color: var(--muted); }
+.outfit-card-meta { display: block; min-width: 0; max-width: 100%; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .outfits-empty { text-align: center; padding: 10vh 0; color: var(--muted); }
 .outfits-empty .icon { width: 52px; height: 52px; color: var(--accent); opacity: .7; }
 .outfits-empty h2 { margin: 14px 0 8px; font-size: 18px; font-weight: 600; color: var(--ink); }
@@ -2176,9 +2176,8 @@ main.settings-page header { margin-bottom: 2px; }
   align-self: center;
   margin: 0;
 }
-@container (max-width: 140px) {
-  #items.view-grid3 .meta-sep,
-  #items.view-grid3 .meta-type { display: none; }
+@container (max-width: 82px) {
+  #items.view-grid3 .meta-type.is-fallback { font-size: 9px; letter-spacing: -0.1px; }
 }
 @media (max-width: 640px) {
   #items.view-grid3 .info { grid-template-columns: minmax(0, 1fr) 11px 34px; }
