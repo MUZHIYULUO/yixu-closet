@@ -331,10 +331,12 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
   const f = filter || state;
   container.replaceChildren();
   const tags = [];
-  for (const id of (f.subIds || [])) {
-    const found = subById(id);
-    if (!found) continue;
-    tags.push({ label: found.top.name + ' · ' + found.sub.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
+  if (mode !== 'wardrobe' && mode !== 'favorites') {
+    for (const id of (f.subIds || [])) {
+      const found = subById(id);
+      if (!found) continue;
+      tags.push({ label: found.top.name + ' · ' + found.sub.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
+    }
   }
   for (const name of (f.colors || [])) {
     tags.push({ label: name, swatch: colors[name], remove: () => { f.colors = f.colors.filter(x => x !== name); } });
@@ -405,11 +407,9 @@ function buildNav() {
     const title=document.createElement('span');
     title.textContent=label;
     link.append(title);
-    const number=document.createElement('small');
-    link.append(number);
     link.onclick=()=>select(pageKey);
     wrap.append(link);
-    navEntries.push({page:pageKey, link, number});
+    navEntries.push({page:pageKey, link});
   };
   const addQuick = (pageKey, label, iconDef) => {
     const tile=document.createElement('button');
@@ -531,10 +531,7 @@ function render() {
   const visibleOutfits=state.outfits.filter(outfit=>outfitMatchesState(outfit, state, true, itemMap)).sort((a,b)=>compareOutfits(a,b,itemMap));
   const items=state.items.filter(matches);
   items.sort((a,b)=>state.itemSort==='name' ? a.name.localeCompare(b.name,'zh') : (state.itemSort==='old'?1:-1)*(a.createdAt-b.createdAt));
-  for (const {page,link,number} of navEntries) {
-    number.textContent=page===PAGE_OUTFITS?state.outfits.length:state.items.filter(item=>onPage(item,page)).length;
-    mark(link,page===state.page);
-  }
+  for (const {page,link} of navEntries) mark(link,page===state.page);
   const wearNav=$('#wearNav');
   if (wearNav) mark(wearNav,state.page===PAGE_CALENDAR);
   const settingsNav=$('#settings');

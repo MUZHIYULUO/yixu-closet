@@ -2154,6 +2154,8 @@ main.settings-page header { margin-bottom: 2px; }
   grid-row: 1;
   width: 100%;
   min-width: 0;
+  height: 2.7em;
+  min-height: 2.7em;
 }
 #items.view-grid3 .meta {
   grid-column: 1;
