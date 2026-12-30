@@ -383,7 +383,11 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
   clear.className = 'applied-clear';
   clear.textContent = '清空';
   clear.title = '清空全部筛选条件';
-  clear.onclick = () => { clearFilterFields(f, mode); if (onClearAll) onClearAll(); else if (onChange) onChange(); };
+  clear.onclick = () => {
+    clearFilterFields(f, mode);
+    if (mode === 'favorites' && f === state) state.favoriteTopId = '';
+    if (onClearAll) onClearAll(); else if (onChange) onChange();
+  };
   container.append(clear);
 }
 function button(label, symbol, callback) {
@@ -466,9 +470,23 @@ function matches(item) {
   if (!favoriteTopMatch(item)) return false;
   return itemFilterMatch(item, state, true);
 }
-function favoriteTopMatch(item) {
-  if (state.page !== PAGE_FAVORITES || !state.favoriteTopId) return true;
-  const top = topById(state.favoriteTopId);
+function effectiveFavoriteTopId(filter, reset) {
+  if (state.page !== PAGE_FAVORITES || !state.favoriteTopId) return '';
+  if (reset) return '';
+  if (filter && Array.isArray(filter.subIds)) {
+    const external = filter.subIds.some(id => {
+      const found = subById(id);
+      return !found || found.top.id !== state.favoriteTopId;
+    });
+    if (external) return '';
+  }
+  return state.favoriteTopId;
+}
+function favoriteTopMatch(item, filter, reset) {
+  if (state.page !== PAGE_FAVORITES) return true;
+  const topId = effectiveFavoriteTopId(filter, reset);
+  if (!topId) return true;
+  const top = topById(topId);
   return Boolean(top) && Boolean(item) && item.category === top.name;
 }
 function card(item) {
@@ -535,6 +553,21 @@ function subnavButton(label, iconDef, active, click) {
   b.onclick=click;
   return b;
 }
+function revealQuickActive() {
+  const bar = document.getElementById('quick');
+  if (!bar || bar.hidden) return;
+  const active = bar.querySelector('.cat-tile.active');
+  if (!active || !active.offsetWidth) return;
+  const barRect = bar.getBoundingClientRect();
+  if (!barRect.width) return;
+  const activeRect = active.getBoundingClientRect();
+  const margin = 10;
+  if (activeRect.left >= barRect.left + margin && activeRect.right <= barRect.right - margin) return;
+  const max = Math.max(0, bar.scrollWidth - bar.clientWidth);
+  const centered = bar.scrollLeft + (activeRect.left - barRect.left) - (bar.clientWidth - activeRect.width) / 2;
+  const target = Math.max(0, Math.min(max, centered));
+  if (Math.abs(target - bar.scrollLeft) >= 0.5) bar.scrollLeft = target;
+}
 function render() {
   reconcileState();
   const outfitsPage=state.page===PAGE_OUTFITS;
@@ -569,11 +602,7 @@ function render() {
   document.querySelectorAll('#bottomNav [data-page]').forEach(buttonEntry=>{
     mark(buttonEntry,buttonEntry.dataset.page===activeSection);
   });
-  const active=$('#quick .active');
-  if(active&&active.offsetWidth&&itemPage) {
-    const bar=$('#quick');
-    bar.scrollLeft=active.offsetLeft-(bar.clientWidth-active.offsetWidth)/2;
-  }
+  if (itemPage) revealQuickActive();
   const pageTop=state.page===PAGE_FAVORITES
     ? (state.favoriteTopId ? topById(state.favoriteTopId) : null)
     : ((!itemPage||state.page===PAGE_ALL)?null:topById(state.page));
@@ -908,6 +937,20 @@ function openYixuFilter(options) {
       if (event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom) dialog.close();
     });
   }
+  dialog.__resetState = { pressed: false };
+  const resetState = dialog.__resetState;
+  if (!dialog.__filterResetGuard) {
+    dialog.__filterResetGuard = true;
+    dialog.addEventListener('click', event => {
+      if (!dialog.__resetState) return;
+      const target = event.target;
+      if (target && target.closest && target.closest('#yixuFilterReset, #yixuFilterApply')) return;
+      dialog.__resetState.pressed = false;
+    }, true);
+    dialog.addEventListener('input', () => {
+      if (dialog.__resetState) dialog.__resetState.pressed = false;
+    }, true);
+  }
   const title=dialog.querySelector('#yixuFilterTitle');
   const body=dialog.querySelector('#yixuFilterBody');
   const countEl=dialog.querySelector('#yixuFilterLiveCount');
@@ -921,7 +964,7 @@ function openYixuFilter(options) {
   }
   function updateCount() {
     let n=0;
-    try { n=typeof opts.countFn==='function'?Number(opts.countFn(cloneFilter(draft)))||0:0; } catch (e) { n=0; }
+    try { n=typeof opts.countFn==='function'?Number(opts.countFn(cloneFilter(draft), { reset: Boolean(resetState && resetState.pressed) }))||0:0; } catch (e) { n=0; }
     countEl.textContent='实时结果：'+n+' '+(opts.unit||'件');
   }
   function syncTopBox(top, box) {
@@ -1140,10 +1183,10 @@ function openYixuFilter(options) {
     return section;
   }
   closeBtn.onclick=()=>dialog.close();
-  resetBtn.onclick=()=>{ clearFilterFields(draft, mode); renderBody(); updateCount(); };
+  resetBtn.onclick=()=>{ clearFilterFields(draft, mode); if (resetState) resetState.pressed = true; if (typeof opts.onReset === 'function') opts.onReset(); renderBody(); updateCount(); };
   applyBtn.onclick=()=>{
     const result=cloneFilter(draft);
-    if (typeof opts.onApply==='function') opts.onApply(result);
+    if (typeof opts.onApply==='function') opts.onApply(result, { reset: Boolean(resetState && resetState.pressed) });
     dialog.close();
   };
   renderBody();

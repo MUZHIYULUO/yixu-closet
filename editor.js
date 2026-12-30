@@ -581,14 +581,14 @@
       filter: state,
       title: mode === 'outfits' ? '筛选搭配' : '筛选衣物',
       unit: mode === 'outfits' ? '套' : '件',
-      countFn: draft => {
+      countFn: (draft, meta) => {
         if (mode === 'outfits') {
           const itemMap = new Map(state.items.map(item => [item.id, item]));
           return state.outfits.filter(outfit => outfitMatchesState(outfit, draft, true, itemMap)).length;
         }
-        return state.items.filter(item => onPage(item, state.page) && favoriteTopMatch(item) && itemFilterMatch(item, { ...draft, query: state.query }, true)).length;
+        return state.items.filter(item => onPage(item, state.page) && favoriteTopMatch(item, draft, meta && meta.reset) && itemFilterMatch(item, { ...draft, query: state.query }, true)).length;
       },
-      onApply: draft => {
+      onApply: (draft, meta) => {
         if (mode === 'outfits') {
           state.subIds = [];
           state.colors = [];
@@ -599,6 +599,15 @@
           state.colors = draft.colors;
           state.filterCounts = [];
           state.size = draft.size;
+        }
+        if (mode === 'favorites' && state.favoriteTopId) {
+          const currentTop = state.favoriteTopId;
+          const resetAll = Boolean(meta && meta.reset);
+          const external = state.subIds.some(id => {
+            const found = subById(id);
+            return !found || found.top.id !== currentTop;
+          });
+          if (resetAll || external) state.favoriteTopId = '';
         }
         if (mode !== 'outfits' && state.page !== PAGE_ALL && state.page !== PAGE_FAVORITES) {
           const top = topById(state.page);
