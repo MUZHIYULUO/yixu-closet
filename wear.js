@@ -91,8 +91,6 @@
   function syncIdleInputs() {
     const a = document.getElementById('wearIdleDays');
     if (a && document.activeElement !== a) a.value = String(idleDays);
-    const b = document.getElementById('settingsIdleDays');
-    if (b && document.activeElement !== b) b.value = String(idleDays);
   }
   function newWearId() {
     let id;
@@ -162,11 +160,6 @@ function itemImage(item) {
         </div>
         <div class="wear-weekdays" aria-hidden="true">${WEEKDAYS.map(day => '<span>' + day + '</span>').join('')}</div>
         <div id="wearGrid" class="wear-grid week-view" aria-label="穿搭日历"></div>
-        <div class="wear-day-head">
-          <strong id="wearDayTitle"></strong>
-          <input type="date" id="wearDateInput" aria-label="选择日期">
-          <span id="wearDayCount" class="note"></span>
-        </div>
         <div id="wearDayList" class="wear-day-list"></div>
         <div class="wear-day-actions">
           <button type="button" id="wearAddItem" class="wear-record-btn">${typeof window.icon === 'function' ? window.icon('hanger') : ''}<span>记录单件</span></button>
@@ -199,13 +192,6 @@ function itemImage(item) {
       render();
       const pane = dialog.querySelector('#wearCalendarPane');
       if (pane) pane.scrollTop = 0;
-    };
-    dialog.querySelector('#wearDateInput').onchange = event => {
-      const text = event.target.value;
-      const parts = parseDateString(text);
-      if (!parts) { event.target.value = selectedDate; return; }
-      selectedDate = text;
-      render();
     };
     dialog.querySelector('#wearAddItem').onclick = () => openWearPicker('item');
     dialog.querySelector('#wearAddOutfit').onclick = () => openWearPicker('outfit');
@@ -329,8 +315,6 @@ function itemImage(item) {
         addDayCell(grid, formatDate(parts.year, parts.month, day), today, day, parts);
       }
     }
-    const dateInput = dialog.querySelector('#wearDateInput');
-    if (dateInput && dateInput.value !== selectedDate) dateInput.value = selectedDate;
   }
 
   function findDataItem(id) {
@@ -487,12 +471,7 @@ function itemImage(item) {
   function renderDay() {
     const list = dialog.querySelector('#wearDayList');
     list.replaceChildren();
-    const parts = parseDateString(selectedDate) || todayParts();
-    const today = todayParts();
-    const yearPrefix = parts.year !== today.year ? parts.year + '年' : '';
-    document.getElementById('wearDayTitle').textContent = yearPrefix + parts.month + '月' + parts.day + '日 周' + WEEKDAYS[dateFromParts(parts.year, parts.month, parts.day).getDay()];
     const dayRecords = recordsForDate(selectedDate);
-    document.getElementById('wearDayCount').textContent = dayRecords.length ? dayRecords.length + ' 条' : '未记录';
     if (!dayRecords.length) {
       const empty = document.createElement('p');
       empty.className = 'note wear-day-empty';
@@ -994,59 +973,8 @@ function itemImage(item) {
     }
   }
 
-  function wrapSettings() {
-    if (typeof window.openSettings !== 'function' || window.openSettings.__yixuWearWrapped) return;
-    const original = window.openSettings;
-    const wrapped = function () {
-      const result = original.apply(this, arguments);
-      injectSettingsIdle();
-      return result;
-    };
-    wrapped.__yixuWearWrapped = true;
-    window.openSettings = wrapped;
-  }
-
-  function injectSettingsIdle() {
-    const content = document.getElementById('settingsPage');
-    if (!content || content.hidden || !content.childElementCount || document.getElementById('settingsIdleDays')) return;
-    const box = document.createElement('div');
-    box.className = 'wear-settings-row';
-    const title = document.createElement('h3');
-    title.textContent = '穿搭与闲置';
-    const label = document.createElement('label');
-    label.className = 'wear-setting-label';
-    const text = document.createElement('span');
-    text.textContent = '闲置统计阈值';
-    const input = document.createElement('input');
-    input.type = 'number'; input.id = 'settingsIdleDays'; input.min = '1'; input.max = '3650'; input.step = '1'; input.inputMode = 'numeric';
-    input.value = String(idleDays);
-    const unit = document.createElement('span');
-    unit.textContent = '天';
-    const apply = () => { if (saveIdleDays(input.value)) { if (isCalendarActive()) renderIdle(); } };
-    input.onchange = apply;
-    input.oninput = apply;
-    const openBtn = document.createElement('button');
-    openBtn.type = 'button';
-    openBtn.id = 'settingsOpenWear';
-    openBtn.className = 'pale-btn';
-    openBtn.textContent = '打开穿搭日历';
-    openBtn.onclick = () => {
-      const panel = document.getElementById('panel');
-      if (panel && panel.open) panel.close();
-      if (window.switchMainPage) window.switchMainPage('calendar');
-      else openWear('calendar');
-    };
-    const tip = document.createElement('p');
-    tip.className = 'note';
-    tip.textContent = '默认 30 天；达到设定天数未穿列入闲置统计，未记录过的衣物单独列出；仅本机展示，不会推送。';
-    label.append(text, input, unit);
-    box.append(title, label, tip, openBtn);
-    content.appendChild(box);
-  }
-
   function init() {
     addNavEntries();
-    wrapSettings();
     document.addEventListener('yixu:data-changed', () => { if (isCalendarActive()) reloadData().then(render).catch(() => {}); });
   }
 

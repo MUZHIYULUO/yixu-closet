@@ -586,7 +586,7 @@
           const itemMap = new Map(state.items.map(item => [item.id, item]));
           return state.outfits.filter(outfit => outfitMatchesState(outfit, draft, true, itemMap)).length;
         }
-        return state.items.filter(item => onPage(item, state.page) && itemFilterMatch(item, { ...draft, query: state.query }, true)).length;
+        return state.items.filter(item => onPage(item, state.page) && favoriteTopMatch(item) && itemFilterMatch(item, { ...draft, query: state.query }, true)).length;
       },
       onApply: draft => {
         if (mode === 'outfits') {
@@ -678,15 +678,20 @@
       if (panel.open) panel.close();
       window.openCategoryManager();
     };
-    if (!ids.length) return;
-    const clear = document.createElement('button');
-    clear.className = 'danger';
-    clear.textContent = '清空示例衣物';
-    clear.onclick = () => {
-      showPanel('清空示例衣物？', `<p>将永久删除仍使用示例照片的 ${ids.length} 件衣物。你添加的衣物和换过照片的示例都会保留。</p>`,
-        '确认清空', () => commit(panel, () => store.removeMany(ids), '示例衣物已清空'), true);
-    };
-    box.append(clear);
+    if (ids.length) {
+      const clear = document.createElement('button');
+      clear.className = 'danger';
+      clear.textContent = '清空示例衣物';
+      clear.onclick = () => {
+        showPanel('清空示例衣物？', `<p>将永久删除仍使用示例照片的 ${ids.length} 件衣物。你添加的衣物和换过照片的示例都会保留。</p>`,
+          '确认清空', () => commit(panel, () => store.removeMany(ids), '示例衣物已清空'), true);
+      };
+      box.append(clear);
+    }
+    const author = document.createElement('p');
+    author.className = 'settings-author';
+    author.textContent = '软件作者：暮至雨落';
+    box.append(author);
   }
 
   window.openSettings = options => {

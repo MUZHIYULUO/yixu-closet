@@ -722,7 +722,7 @@ legend { color: var(--ink); font-size: 13px; font-weight: 500; }
 .pick-check .icon { width: 14px; height: 14px; stroke-width: 2.4; }
 .pick-item.active .pick-check { background: var(--accent); border-color: var(--accent); }
 .pick-name { font-size: 12px; font-weight: 500; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.pick-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-meta { display: block; width: 100%; max-width: 100%; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick-count { margin-right: auto; font-size: 13px; color: var(--muted); align-self: center; }
 #outfitPickNext:disabled { opacity: .45; cursor: not-allowed; }
 
@@ -1488,10 +1488,6 @@ main.outfits-page #quick, #quick[hidden] { display: none !important; }
 .wear-day.selected { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .wear-day-dot { font-size: 9px; line-height: 1; padding: 1px 4px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); min-width: 14px; }
 .wear-day.selected .wear-day-dot { background: var(--accent-ink); color: var(--accent); }
-.wear-day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 6px; }
-.wear-day-head strong { font-size: 15px; }
-.wear-day-head input[type="date"] { min-height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 14px; max-width: 160px; }
-.wear-day-head .note { margin-left: auto; }
 .wear-day-list { display: grid; gap: 8px; max-height: 200px; overflow-y: auto; }
 .wear-day-empty { padding: 12px; text-align: center; background: var(--surface); border-radius: 13px; }
 .wear-entry { padding: 10px 11px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); cursor: pointer; }
@@ -1536,11 +1532,6 @@ main.outfits-page #quick, #quick[hidden] { display: none !important; }
 .wear-edit-item-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .wear-edit-item { display: inline-flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border-radius: 16px; background: var(--soft); color: var(--accent); font-size: 13px; font-weight: 500; }
 .wear-edit-remove { width: 24px; height: 24px; border-radius: 50%; background: var(--surface); color: var(--danger); font-size: 15px; line-height: 1; }
-.wear-settings-row { margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
-.wear-settings-row h3 { margin: 0; }
-.wear-setting-label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
-.wear-setting-label input { width: 82px; min-height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-size: 16px; text-align: center; }
-.wear-settings-row .pale-btn { justify-self: start; min-height: 38px; padding: 0 14px; border-radius: 19px; background: var(--soft); color: var(--accent); font-size: 13px; font-weight: 600; }
 @media (max-width: 880px) {
   .cutout-dialog, .wear-dialog, .wear-picker-dialog, .wear-edit-dialog, .outfit-group-dialog { width: 100vw; max-width: 100vw; max-height: 92vh; border-radius: 22px 22px 0 0; padding: 14px; }
   .cutout-stage { max-height: 40vh; }
@@ -1901,19 +1892,6 @@ main.outfits-page #quick, #quick[hidden] { display: none !important; }
 .wear-grid.week-view { gap: 4px; }
 .wear-grid.week-view .wear-day { min-height: 42px; border-radius: 12px; font-size: 14px; gap: 0; }
 .wear-day-dot { font-size: 8px; line-height: 1.3; padding: 0 3px; min-width: 12px; }
-.wear-day-head {
-  display: grid; grid-template-columns: minmax(0, 1fr) 128px auto; align-items: center;
-  gap: 6px; margin: 6px 0; flex-wrap: nowrap;
-}
-.wear-day-head strong {
-  min-width: 0; font-size: 13.5px; line-height: 1.25;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.wear-day-head input[type="date"] {
-  width: 128px; max-width: none; min-height: 30px; height: 30px; padding: 0 4px 0 7px;
-  border-radius: 9px; font-size: 12px;
-}
-.wear-day-head .note { margin-left: 0; justify-self: end; font-size: 11.5px; white-space: nowrap; }
 .wear-day-hero {
   height: clamp(140px, 32vh, 230px); aspect-ratio: auto; margin-bottom: 6px; border-radius: 14px;
 }
@@ -1936,8 +1914,6 @@ main.outfits-page #quick, #quick[hidden] { display: none !important; }
   .wear-topbar { gap: 4px; }
   .wear-topbar h2 { font-size: 16px; }
   .wear-topbar .wear-tab { padding: 0 9px; font-size: 12.5px; }
-  .wear-day-head { grid-template-columns: minmax(0, 1fr) 128px auto; gap: 4px; }
-  .wear-day-head input[type="date"] { width: 128px; padding-left: 5px; font-size: 11.5px; }
 }
 
 /* 1.6.2：日历与设置为同级主页面，底部五导航固定，主页面无弹窗/遮罩/关闭X */
@@ -1961,7 +1937,7 @@ main.settings-page header { margin-bottom: 2px; }
   flex: none; min-height: 0; max-height: none; overflow: visible;
   touch-action: auto; padding: 0 0 8px;
 }
-#calendarPage .wear-day-list { gap: 10px; }
+#calendarPage .wear-day-list { gap: 10px; margin-top: 6px; }
 #settingsPage { max-width: 760px; padding-bottom: 6px; }
 #settingsPage h3 { font-size: 15px; font-weight: 700; color: var(--ink); margin: 18px 0 8px; }
 #settingsPage p { line-height: 1.8; color: var(--muted); margin: 10px 0; overflow-wrap: anywhere; }
@@ -1972,8 +1948,7 @@ main.settings-page header { margin-bottom: 2px; }
 #settingsPage #installInfo h3 { margin-top: 0; }
 #settingsPage #installInfo .primary { height: 40px; padding-inline: 18px; margin-top: 8px; }
 #settingsPage #androidUpdateSection h3 { margin-top: 0; }
-#settingsPage .wear-settings-row { margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
-#settingsPage .wear-settings-row h3 { margin: 0; }
+#settingsPage .settings-author { margin: 18px 0 4px; text-align: center; font-size: 12px; line-height: 1.5; letter-spacing: .04em; color: var(--muted); }
 @media (max-width: 880px) {
   main { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
   .bottom-nav { z-index: 3; }
@@ -1982,17 +1957,30 @@ main.settings-page header { margin-bottom: 2px; }
 
 /* a31/1.6.3 源码功能：搭配选衣面板分类/搜索筛选；抠图缩放平移视图 */
 .picker-filters {
-  flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  flex: 0 0 auto; display: flex; flex-direction: column;
   gap: 6px; margin: 0 0 6px; min-width: 0;
 }
-.picker-filter { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
-.picker-filter > span { flex: none; }
-.picker-filter select {
-  flex: 1 1 auto; min-width: 0; width: 100%; height: 36px; padding: 0 8px;
-  border-radius: 11px; border: 1px solid var(--line); background: var(--surface);
-  color: var(--ink); font-size: 13px;
+.picker-tops {
+  display: flex; align-items: flex-start; gap: 10px; min-width: 0;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  margin: 0; padding: 1px 0 3px; -webkit-overflow-scrolling: touch;
 }
-.picker-search-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.picker-tops::-webkit-scrollbar { display: none; }
+.picker-subnav {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  margin: 0; padding: 1px 0 3px; -webkit-overflow-scrolling: touch;
+}
+.picker-subnav::-webkit-scrollbar { display: none; }
+.picker-subnav[hidden] { display: none !important; }
+.picker-subnav button {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+  padding: 6px 12px; border-radius: 18px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--muted);
+}
+.picker-subnav button.active { color: var(--accent); background: var(--soft); border-color: transparent; font-weight: 600; }
+.picker-subnav .cat-icon { width: 18px; height: 18px; }
+.picker-search-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .picker-filter-search { position: relative; flex: 1 1 auto; min-width: 0; }
 .picker-filter-search > span { display: none; }
 .picker-filter-search input {
@@ -2007,11 +1995,11 @@ main.settings-page header { margin-bottom: 2px; }
 }
 .picker-filter-clear {
   flex: none; width: auto; height: 36px; min-height: 36px; padding: 0 12px;
-  border-radius: 11px; background: var(--soft); color: var(--accent);
+  border-radius: 11px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
   font-size: 12px; font-weight: 600; white-space: nowrap;
 }
 .picker-filter-clear[hidden], .picker-search-clear[hidden], #outfitPickTags[hidden] { display: none !important; }
-#outfitPickFilterBtn.active { background: var(--accent); color: var(--accent-ink); }
+#outfitPickFilterBtn.active { background: var(--soft); color: var(--accent); border-color: transparent; }
 .picker-filter-info { flex: 0 0 auto; margin: 0 0 6px; font-size: 12px; line-height: 1.4; min-height: 0; }
 .picker-filter-info:empty { display: none; }
 .picker-empty { display: grid; justify-items: center; gap: 10px; padding: 22px 12px; text-align: center; }
@@ -2022,9 +2010,30 @@ main.settings-page header { margin-bottom: 2px; }
 }
 .pick-count { white-space: nowrap; }
 #outfitPicker .actions { flex-wrap: wrap; row-gap: 8px; }
+@media (max-width: 640px) {
+  #outfitPicker .picker-tip { display: none; }
+  #outfitPicker .dialog-head { margin-bottom: 8px; }
+  .picker-filters { gap: 5px; margin-bottom: 4px; }
+  .picker-tops { gap: 8px; }
+  .picker-tops .cat-tile { min-width: 46px; max-width: 64px; gap: 4px; font-size: 12px; }
+  .picker-tops .cat-tile .cat-icon { width: 40px; height: 40px; border-radius: 14px; padding: 9px; }
+  .picker-tops .cat-tile-label { max-width: 60px; }
+  .picker-search-row { gap: 5px; }
+  .picker-filter-search input, .picker-filter-clear { height: 34px; min-height: 34px; }
+  .picker-filter-clear { padding: 0 10px; }
+  #outfitPickTags { max-height: 32px; }
+  .picker-subnav { gap: 6px; }
+  .picker-subnav button { padding: 5px 10px; font-size: 12px; gap: 4px; }
+  .picker-filter-info { margin-bottom: 2px; font-size: 11px; }
+  #outfitPicker .actions { margin-top: 8px; padding-top: 8px; gap: 4px; row-gap: 4px; flex-wrap: nowrap; }
+  #outfitPicker .actions button { min-width: 0; padding: 0 8px; font-size: 12px; }
+  #outfitPicker .pick-count { margin-right: auto; font-size: 12px; }
+  #outfitPicker .picker-skip { padding: 0 6px; font-size: 12px; }
+  #outfitPickNext { padding: 0 12px; }
+}
 @media (max-width: 360px) {
-  #outfitPicker .actions button { min-width: 0; padding: 0 12px; }
-  #outfitPicker .picker-skip { padding: 0 10px; font-size: 13px; }
+  #outfitPicker .actions button { min-width: 0; padding: 0 8px; font-size: 12px; }
+  #outfitPicker .picker-skip { padding: 0 6px; font-size: 12px; }
 }
 .cutout-viewport {
   position: relative; width: 1px; height: 1px; max-width: 100%; overflow: hidden;
@@ -2080,7 +2089,9 @@ main.settings-page header { margin-bottom: 2px; }
 .picker-filters { display: flex; flex-direction: column; gap: 6px; }
 .picker-search-row { display: flex; gap: 6px; align-items: center; }
 .picker-tags { margin: 0; padding: 1px 1px 3px; }
-.picker-tags button { font-size: 12px; padding: 4px 10px; }
+.picker-tags button { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; padding: 4px 10px; border-radius: 16px; font-weight: 600; color: var(--accent); background: var(--soft); }
+#outfitPickTags .applied-clear { background: var(--surface) !important; color: var(--muted) !important; border: 1px dashed var(--line); font-weight: 500; }
+#outfitPickTags .icon { width: 13px; height: 13px; }
 #outfitPickTags {
   display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
   overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
@@ -2114,13 +2125,6 @@ main.settings-page header { margin-bottom: 2px; }
 .uf-groups { display: flex; flex-wrap: wrap; gap: 7px; }
 .uf-group { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 13px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; white-space: nowrap; }
 .uf-group.active { border-color: var(--accent); background: var(--soft); color: var(--accent); font-weight: 600; }
-.uf-picker-tops { display: flex; flex-wrap: wrap; gap: 7px; }
-.uf-subdetails { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
-.uf-subdetails > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 4px 0; list-style: none; }
-.uf-subdetails > summary::-webkit-details-marker { display: none; }
-.uf-subdetails > summary::before { content: '▸ '; }
-.uf-subdetails[open] > summary::before { content: '▾ '; }
-.uf-subdetails .uf-tree { margin-top: 8px; }
 .uf-size-label input { width: 100%; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .uf-counts { display: flex; flex-wrap: wrap; gap: 7px; }
 .uf-count { height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; }

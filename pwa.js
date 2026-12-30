@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-const EXPECTED_SW_VERSION = 'ios-17';
+const EXPECTED_SW_VERSION = 'ios-18';
   const IOS = window.__yixuIOS || { ios: false, standalone: false, safari: false, localFile: location.protocol === 'file:', gate: false };
   const bar = $('#installBar');
   const guide = $('#iosGuide');

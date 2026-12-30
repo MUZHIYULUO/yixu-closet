@@ -131,7 +131,7 @@ function itemDisplaySrc(item) {
 window.itemDisplaySrc = itemDisplaySrc;
 
 let categoryTree = [];
-const state = {items:[], outfits:[], outfitGroups:[], outfitGroupIds:[], page:PAGE_ALL, subIds:[], colors:[], size:'', query:'', filterCounts:[], itemSort:'new', outfitSort:'updated', itemView:'grid3', outfitView:'grid3'};
+const state = {items:[], outfits:[], outfitGroups:[], outfitGroupIds:[], page:PAGE_ALL, favoriteTopId:'', subIds:[], colors:[], size:'', query:'', filterCounts:[], itemSort:'new', outfitSort:'updated', itemView:'grid3', outfitView:'grid3'};
 function normalizeViewKey(value) {
   if (['grid2','grid3','list','large'].includes(value)) return value;
   if (value === 'grid') return 'grid3';
@@ -184,6 +184,7 @@ function subById(id) {
   return null;
 }
 function reconcileState() {
+  if (state.page !== PAGE_FAVORITES || (state.favoriteTopId && !topById(state.favoriteTopId))) state.favoriteTopId = '';
   if (state.page === PAGE_CALENDAR || state.page === PAGE_SETTINGS) {
     state.subIds = [];
     state.colors = [];
@@ -205,11 +206,27 @@ function reconcileState() {
 function reset(page) {
   Object.assign(state,{
     page: page || PAGE_ALL,
+    favoriteTopId: '',
     subIds:[], colors:[], size:'', query:'', outfitGroupIds:[], filterCounts:[], itemSort:'new'
   });
   reconcileState();
   $('#query').value='';
   setSearchOpen(false);
+}
+function selectFavoriteTop(pageKey) {
+  const top = pageKey === PAGE_ALL ? null : topById(pageKey);
+  state.favoriteTopId = top ? top.id : '';
+  state.subIds = [];
+  state.colors = [];
+  state.size = '';
+  state.query = '';
+  state.filterCounts = [];
+  state.outfitGroupIds = [];
+  reconcileState();
+  $('#query').value = '';
+  setSearchOpen(false);
+  render();
+  window.scrollTo(0, 0);
 }
 function switchPage(pageKey, options) {
   const next = pageKey || PAGE_ALL;
@@ -259,7 +276,7 @@ function clearFilterFields(f, mode) {
   f.colors = [];
   f.filterCounts = [];
   f.outfitGroupIds = [];
-  if (mode !== 'outfits' && mode !== 'picker') f.size = '';
+  if (mode !== 'outfits') f.size = '';
 }
 function itemSubId(item) {
   if (!item) return '';
@@ -328,7 +345,6 @@ function filterIsActive(mode, f) {
   const filter = f || state;
   if (mode === 'outfits') return Boolean(filter.outfitGroupIds && filter.outfitGroupIds.length);
   if (filter.subIds.length || filter.colors.length) return true;
-  if (mode === 'picker') return false;
   return Boolean(filter.size) || filter.filterCounts.length > 0;
 }
 function renderFilterTags(container, mode, filter, onChange, onClearAll) {
@@ -341,22 +357,6 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
       const group = (state.outfitGroups || []).find(item => item.id === id);
       if (!group) continue;
       tags.push({ label: group.name, remove: () => { f.outfitGroupIds = (f.outfitGroupIds || []).filter(x => x !== id); } });
-    }
-  } else if (mode !== 'wardrobe' && mode !== 'favorites') {
-    for (const id of (f.subIds || [])) {
-      if (id === '__uncategorized__') {
-        tags.push({ label: '未分类', remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
-        continue;
-      }
-      if (typeof id === 'string' && id.startsWith('top:')) {
-        const top = topById(id.slice(4));
-        if (!top) continue;
-        tags.push({ label: top.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
-        continue;
-      }
-      const found = subById(id);
-      if (!found) continue;
-      tags.push({ label: found.top.name + ' · ' + found.sub.name, remove: () => { f.subIds = f.subIds.filter(x => x !== id); } });
     }
   }
   for (const name of (f.colors || [])) {
@@ -378,15 +378,13 @@ function renderFilterTags(container, mode, filter, onChange, onClearAll) {
     b.onclick = () => { tag.remove(); onChange && onChange(); };
     container.append(b);
   }
-  if (mode !== 'picker') {
-    const clear = document.createElement('button');
-    clear.type = 'button';
-    clear.className = 'applied-clear';
-    clear.textContent = '清空';
-    clear.title = '清空全部筛选条件';
-    clear.onclick = () => { clearFilterFields(f, mode); if (onClearAll) onClearAll(); else if (onChange) onChange(); };
-    container.append(clear);
-  }
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'applied-clear';
+  clear.textContent = '清空';
+  clear.title = '清空全部筛选条件';
+  clear.onclick = () => { clearFilterFields(f, mode); if (onClearAll) onClearAll(); else if (onChange) onChange(); };
+  container.append(clear);
 }
 function button(label, symbol, callback) {
   const b=document.createElement('button');
@@ -438,7 +436,10 @@ function buildNav() {
     text.className='cat-tile-label';
     text.textContent=label;
     tile.append(text);
-    tile.onclick=()=>select(pageKey);
+    tile.onclick=()=>{
+      if (state.page === PAGE_FAVORITES) selectFavoriteTop(pageKey);
+      else select(pageKey);
+    };
     quick.append(tile);
     quickEntries.push({page:pageKey, button:tile});
   };
@@ -462,7 +463,13 @@ function onPage(item,pageKey) {
 }
 function matches(item) {
   if (!onPage(item,state.page)) return false;
+  if (!favoriteTopMatch(item)) return false;
   return itemFilterMatch(item, state, true);
+}
+function favoriteTopMatch(item) {
+  if (state.page !== PAGE_FAVORITES || !state.favoriteTopId) return true;
+  const top = topById(state.favoriteTopId);
+  return Boolean(top) && Boolean(item) && item.category === top.name;
 }
 function card(item) {
   const el=document.createElement('article');
@@ -555,7 +562,9 @@ function render() {
   if (wearNav) mark(wearNav,state.page===PAGE_CALENDAR);
   const settingsNav=$('#settings');
   if (settingsNav) mark(settingsNav,state.page===PAGE_SETTINGS);
-  for (const {page,button:quickButton} of quickEntries) mark(quickButton,page===state.page);
+  for (const {page,button:quickButton} of quickEntries) {
+    mark(quickButton, state.page===PAGE_FAVORITES ? page===(state.favoriteTopId||PAGE_ALL) : page===state.page);
+  }
   const activeSection=state.page===PAGE_OUTFITS?'outfits':state.page===PAGE_FAVORITES?'favorites':calendarPage?'calendar':settingsPage?'settings':'all';
   document.querySelectorAll('#bottomNav [data-page]').forEach(buttonEntry=>{
     mark(buttonEntry,buttonEntry.dataset.page===activeSection);
@@ -565,7 +574,9 @@ function render() {
     const bar=$('#quick');
     bar.scrollLeft=active.offsetLeft-(bar.clientWidth-active.offsetWidth)/2;
   }
-  const pageTop=(!itemPage||state.page===PAGE_ALL||state.page===PAGE_FAVORITES)?null:topById(state.page);
+  const pageTop=state.page===PAGE_FAVORITES
+    ? (state.favoriteTopId ? topById(state.favoriteTopId) : null)
+    : ((!itemPage||state.page===PAGE_ALL)?null:topById(state.page));
   $('#heading').textContent=state.page===PAGE_ALL?'我的衣橱':state.page===PAGE_FAVORITES?'我的收藏':state.page===PAGE_OUTFITS?'我的搭配':calendarPage?'穿搭日历':settingsPage?'衣橱设置':(pageTop?pageTop.name:'我的衣橱');
   $('#count').textContent=outfitsPage?'共 '+visibleOutfits.length+' 套':itemPage?'共 '+items.length+' 件':'';
   const toolbar=$('.toolbar');
@@ -660,8 +671,8 @@ function render() {
   itemsBox.replaceChildren(...items.map(card));
   $('#empty').hidden=!!items.length;
   if (!items.length) {
-    const filtered=state.subIds.length||state.colors.length||state.size||state.query;
     const favorites=state.page===PAGE_FAVORITES;
+    const filtered=state.subIds.length||state.colors.length||state.size||state.query||(favorites&&state.favoriteTopId);
     $('#empty h2').textContent=filtered?'没有符合条件的衣物':favorites?'还没有收藏衣物':'这里还没有衣物';
     const action=$('#empty button');
     action.textContent=filtered?'清除筛选':favorites?'浏览全部衣物':'添加衣物';
@@ -1035,67 +1046,6 @@ function openYixuFilter(options) {
       tree.append(box);
     }
     catSection.append(tree);
-    if (mode === 'picker') {
-      const quickSection = document.createElement('section');
-      quickSection.className = 'uf-section uf-picker-quick';
-      const quickTitle = document.createElement('h3');
-      quickTitle.textContent = '衣物种类';
-      const quickTip = document.createElement('p');
-      quickTip.className = 'note uf-tip';
-      quickTip.textContent = '点击大类直接筛选，可多选；也可展开下方按小类细选。';
-      const quickRow = document.createElement('div');
-      quickRow.className = 'uf-picker-tops';
-      for (const top of categoryTree) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'uf-group uf-picker-top';
-        b.dataset.topId = top.id;
-        b.textContent = top.name;
-        const token = 'top:' + top.id;
-        const sync = () => {
-          const on = draft.subIds.includes(token);
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-pressed', String(on));
-        };
-        b.onclick = () => {
-          if (draft.subIds.includes(token)) draft.subIds = draft.subIds.filter(id => id !== token);
-          else draft.subIds.push(token);
-          sync();
-          updateCount();
-        };
-        sync();
-        quickRow.append(b);
-      }
-      const uncat = document.createElement('button');
-      uncat.type = 'button';
-      uncat.className = 'uf-group uf-picker-uncat';
-      uncat.dataset.uncategorized = '1';
-      uncat.textContent = '未分类';
-      const syncUncat = () => {
-        const on = draft.subIds.includes('__uncategorized__');
-        uncat.classList.toggle('active', on);
-        uncat.setAttribute('aria-pressed', String(on));
-      };
-      uncat.onclick = () => {
-        if (draft.subIds.includes('__uncategorized__')) draft.subIds = draft.subIds.filter(id => id !== '__uncategorized__');
-        else draft.subIds.push('__uncategorized__');
-        syncUncat();
-        updateCount();
-      };
-      syncUncat();
-      quickRow.append(uncat);
-      quickSection.append(quickTitle, quickTip, quickRow);
-      body.append(quickSection);
-      if (topHasChildren()) body.append(renderColorSection());
-      const details = document.createElement('details');
-      details.className = 'uf-subdetails';
-      details.open = (draft.subIds || []).some(id => Boolean(subById(id)));
-      const summary = document.createElement('summary');
-      summary.textContent = '按小类细选（可选）';
-      details.append(summary, tree);
-      body.append(details);
-      return;
-    }
     body.append(catSection);
     if (topHasChildren()) body.append(renderColorSection());
     if (mode==='wardrobe' || mode==='favorites') body.append(renderSizeSection());

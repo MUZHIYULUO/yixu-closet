@@ -1607,21 +1607,19 @@
     wrap.id = 'outfitPickerFilters';
     wrap.className = 'picker-filters';
     wrap.innerHTML = `
+      <div id="outfitPickTops" class="picker-tops" role="group" aria-label="衣物大类"></div>
       <div class="picker-search-row">
         <div class="picker-filter-search"><span class="sr-only">搜索衣物</span><input id="outfitPickSearch" type="search" placeholder="搜索名称、分类、颜色" aria-label="搜索衣物" autocomplete="off" spellcheck="false"><button type="button" id="outfitPickSearchClear" class="picker-search-clear" hidden aria-label="清空搜索" title="清空搜索">×</button></div>
         <button type="button" id="outfitPickFilterBtn" class="picker-filter-clear" aria-pressed="false" title="筛选衣物">筛选</button>
-        <button type="button" id="outfitPickClear" class="picker-filter-clear" hidden title="清空筛选条件">清空</button>
       </div>
-      <div id="outfitPickTags" class="applied picker-tags" hidden></div>`;
-    const info = document.createElement('p');
-    info.id = 'outfitPickFilterInfo';
-    info.className = 'note picker-filter-info';
-    info.setAttribute('role', 'status');
-    if (tip && tip.parentNode) tip.after(wrap, info);
+      <div id="outfitPickTags" class="applied picker-tags" hidden></div>
+      <p id="outfitPickFilterInfo" class="note picker-filter-info" role="status"></p>
+      <div id="outfitPickSubnav" class="picker-subnav" role="group" aria-label="衣物小类" hidden></div>`;
+    if (tip && tip.parentNode) tip.after(wrap);
     else {
       const head = pickerDialog.querySelector('.dialog-head');
-      if (head && head.parentNode) head.after(wrap, info);
-      else pickerDialog.prepend(wrap, info);
+      if (head && head.parentNode) head.after(wrap);
+      else pickerDialog.prepend(wrap);
     }
     const search = wrap.querySelector('#outfitPickSearch');
     search.oninput = event => {
@@ -1639,65 +1637,155 @@
     wrap.querySelector('#outfitPickFilterBtn').onclick = () => {
       if (!pickerState || typeof window.openYixuFilter !== 'function') return;
       window.openYixuFilter({
-        mode: 'picker',
-        filter: pickerState.filter,
+        mode: 'wardrobe',
+        filter: pickerState,
         title: '筛选选衣',
         unit: '件',
         countFn: draft => state.items.filter(item => pickerMatch(item, draft)).length,
         onApply: draft => {
           if (!pickerState) return;
-          pickerState.filter = draft;
+          pickerState.subIds = Array.isArray(draft.subIds) ? draft.subIds.slice() : [];
+          pickerState.colors = Array.isArray(draft.colors) ? draft.colors.slice() : [];
+          pickerState.size = typeof draft.size === 'string' ? draft.size : '';
+          pickerState.filterCounts = [];
+          pickerState.outfitGroupIds = [];
+          if (pickerState.page !== 'all') {
+            const top = topById(pickerState.page);
+            if (top && pickerState.subIds.some(id => {
+              const found = subById(id);
+              return !found || found.top.id !== top.id;
+            })) pickerState.page = 'all';
+          }
           renderPicker();
         },
       });
     };
-    wrap.querySelector('#outfitPickClear').onclick = () => {
-      if (!pickerState) return;
-      pickerState.filter = { subIds: [], colors: [], size: '', filterCounts: [], outfitGroupIds: [] };
-      renderPicker();
-    };
     return wrap;
+  }
+
+  function pickerTopMatch(item, page) {
+    if (!page || page === 'all') return true;
+    const top = topById(page);
+    return Boolean(top) && item.category === top.name;
+  }
+
+  function switchPickerTop(pageKey) {
+    if (!pickerState) return;
+    pickerState.page = pageKey && topById(pageKey) ? pageKey : 'all';
+    pickerState.subIds = [];
+    pickerState.colors = [];
+    pickerState.size = '';
+    pickerState.filterCounts = [];
+    pickerState.outfitGroupIds = [];
+    pickerState.query = '';
+    renderPicker();
+    const body = $('#outfitPickerBody');
+    if (body) body.scrollTop = 0;
   }
 
   function clearPickerFilters() {
     if (!pickerState) return;
-    pickerState.filter = { subIds: [], colors: [], size: '', filterCounts: [], outfitGroupIds: [] };
+    pickerState.page = 'all';
+    pickerState.subIds = [];
+    pickerState.colors = [];
+    pickerState.size = '';
+    pickerState.filterCounts = [];
+    pickerState.outfitGroupIds = [];
     pickerState.query = '';
     renderPicker();
+  }
+
+  function fillPickerTops() {
+    const wrap = pickerDialog.querySelector('#outfitPickerFilters');
+    const bar = wrap && wrap.querySelector('#outfitPickTops');
+    if (!bar || !pickerState) return;
+    bar.replaceChildren();
+    const addTile = (pageKey, label, iconDef) => {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'cat-tile';
+      tile.dataset.topId = pageKey;
+      tile.append(categoryIconElement(iconDef));
+      const text = document.createElement('span');
+      text.className = 'cat-tile-label';
+      text.textContent = label;
+      tile.append(text);
+      mark(tile, pickerState.page === pageKey);
+      tile.onclick = () => switchPickerTop(pageKey);
+      bar.append(tile);
+    };
+    addTile('all', '全部', { kind: 'builtin', key: 'grid' });
+    for (const top of categoryTree) addTile(top.id, top.name, top.icon);
+    const active = bar.querySelector('.active');
+    if (active && active.offsetWidth) bar.scrollLeft = active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
+  }
+
+  function fillPickerSubnav() {
+    const wrap = pickerDialog.querySelector('#outfitPickerFilters');
+    const bar = wrap && wrap.querySelector('#outfitPickSubnav');
+    if (!bar || !pickerState) return;
+    bar.replaceChildren();
+    const pageTop = pickerState.page !== 'all' ? topById(pickerState.page) : null;
+    const show = Boolean(pageTop && (pageTop.children || []).length);
+    bar.hidden = !show;
+    if (!show) return;
+    const allBtn = subnavButton('全部', null, !pickerState.subIds.length, () => {
+      pickerState.subIds = [];
+      renderPicker();
+    });
+    allBtn.dataset.subId = 'all';
+    const childIds = pageTop.children.map(child => child.id);
+    const allChildrenSelected = childIds.length > 0 && childIds.every(id => pickerState.subIds.includes(id));
+    const allSelectBtn = subnavButton('全选', null, allChildrenSelected, () => {
+      if (allChildrenSelected) pickerState.subIds = pickerState.subIds.filter(id => !childIds.includes(id));
+      else pickerState.subIds = [...new Set([...pickerState.subIds, ...childIds])];
+      renderPicker();
+    });
+    allSelectBtn.dataset.subId = 'all-select';
+    bar.append(allBtn, allSelectBtn);
+    for (const child of pageTop.children) {
+      const btn = subnavButton(child.name, child.icon, pickerState.subIds.includes(child.id), () => {
+        if (pickerState.subIds.includes(child.id)) pickerState.subIds = pickerState.subIds.filter(id => id !== child.id);
+        else pickerState.subIds = [...pickerState.subIds, child.id];
+        renderPicker();
+      });
+      btn.dataset.subId = child.id;
+      bar.append(btn);
+    }
+    const active = bar.querySelector('.active');
+    if (active && active.offsetWidth) bar.scrollLeft = active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
   }
 
   function fillPickerFilters(items, shown) {
     const wrap = ensurePickerFilters();
     if (!wrap || !pickerState) return;
     const search = wrap.querySelector('#outfitPickSearch');
-    const clearButton = wrap.querySelector('#outfitPickClear');
     const searchClear = wrap.querySelector('#outfitPickSearchClear');
     const searchWrap = wrap.querySelector('.picker-filter-search');
     const filterBtn = wrap.querySelector('#outfitPickFilterBtn');
-    const info = pickerDialog.querySelector('#outfitPickFilterInfo');
+    const info = wrap.querySelector('#outfitPickFilterInfo');
     const query = pickerState.query || '';
     if (search.value !== query) search.value = query;
     if (searchWrap) searchWrap.classList.toggle('has-value', Boolean(query.trim()));
     if (searchClear) searchClear.hidden = !query.trim();
-    const filter = pickerState.filter || { subIds: [], colors: [], size: '', filterCounts: [], outfitGroupIds: [] };
+    fillPickerTops();
+    fillPickerSubnav();
     const tagsBox = wrap.querySelector('#outfitPickTags');
-    if (tagsBox) window.renderYixuFilterTags(tagsBox, 'picker', filter, () => renderPicker());
-    const activeCount = (filter.subIds ? filter.subIds.length : 0) + (filter.colors ? filter.colors.length : 0);
-    const filterActive = activeCount > 0;
-    clearButton.hidden = !filterActive;
+    if (tagsBox) window.renderYixuFilterTags(tagsBox, 'wardrobe', pickerState, () => renderPicker());
+    const filterActive = filterIsActive('wardrobe', pickerState) || Boolean(query.trim());
     if (filterBtn) {
       filterBtn.classList.toggle('active', filterActive);
       filterBtn.setAttribute('aria-pressed', String(filterActive));
-      filterBtn.textContent = filterActive ? '筛选 ' + activeCount : '筛选';
-      filterBtn.title = filterActive ? '已选 ' + activeCount + ' 个筛选条件' : '筛选衣物';
+      filterBtn.textContent = '筛选';
+      filterBtn.title = filterActive ? '已选筛选条件' : '筛选衣物';
     }
     let hiddenSelected = 0;
     for (const id of pickerState.selected) {
       const item = items.find(x => x.id === id);
-      if (item && !pickerMatch(item, filter)) hiddenSelected += 1;
+      if (item && !pickerMatch(item)) hiddenSelected += 1;
     }
     if (info) {
-      const viewActive = filterActive || Boolean(query.trim());
+      const viewActive = pickerState.page !== 'all' || filterIsActive('wardrobe', pickerState) || Boolean(query.trim());
       info.textContent = viewActive
         ? '当前显示 ' + shown + ' 件 / 共 ' + items.length + ' 件' + (hiddenSelected ? ' · 另有 ' + hiddenSelected + ' 件已选被隐藏' : '')
         : (items.length ? '共 ' + items.length + ' 件衣物' : '');
@@ -1705,22 +1793,16 @@
   }
 
   function pickerMatch(item, filter) {
-    if (!pickerState) return false;
-    const f = filter || pickerState.filter || { subIds: [], colors: [] };
-    if (f.subIds && f.subIds.length) {
-      const sid = typeof itemSubId === 'function' ? itemSubId(item) : '';
-      const top = categoryTree.find(t => t.name === item.category) || null;
-      const matched = f.subIds.some(id => id === sid || (id === '__uncategorized__' && !sid) || (typeof id === 'string' && id.startsWith('top:') && top && id === 'top:' + top.id));
-      if (!matched) return false;
-    }
-    if (f.colors && f.colors.length && !f.colors.includes(item.color)) return false;
-    const query = (pickerState.query || '').trim().toLowerCase();
-    if (query) {
-      const haystack = [item.name, item.category, item.type, item.color, item.note || '', item.careNote || '']
-        .filter(Boolean).join(' ').toLowerCase();
-      if (!haystack.includes(query)) return false;
-    }
-    return true;
+    if (!pickerState || !item) return false;
+    if (!pickerTopMatch(item, pickerState.page)) return false;
+    const f = filter || pickerState;
+    const query = Object.prototype.hasOwnProperty.call(f, 'query') ? f.query : pickerState.query;
+    return itemFilterMatch(item, {
+      subIds: Array.isArray(f.subIds) ? f.subIds : [],
+      colors: Array.isArray(f.colors) ? f.colors : [],
+      size: typeof f.size === 'string' ? f.size : '',
+      query: query || '',
+    }, true);
   }
 
   function pickerIds() {
@@ -1735,7 +1817,7 @@
     body.replaceChildren();
     setDialogError(pickerDialog, '');
     const items = [...state.items].sort((a, b) => b.createdAt - a.createdAt);
-    const filtered = items.filter(item => pickerMatch(item, pickerState.filter));
+    const filtered = items.filter(item => pickerMatch(item));
     fillPickerFilters(items, filtered.length);
     if (!items.length) {
       const note = document.createElement('p');
@@ -1750,7 +1832,7 @@
       let hiddenSelected = 0;
       for (const id of pickerState.selected) {
         const item = items.find(x => x.id === id);
-        if (item && !pickerMatch(item, pickerState.filter)) hiddenSelected += 1;
+        if (item && !pickerMatch(item)) hiddenSelected += 1;
       }
       note.textContent = hiddenSelected
         ? '没有符合条件的衣物，另有 ' + hiddenSelected + ' 件已选被筛选隐藏，可清除筛选查看全部。'
@@ -1849,9 +1931,14 @@
     const selected = new Set(Array.isArray(opts.selected) ? opts.selected : []);
     for (const id of [...selected]) if (!itemById(id)) selected.delete(id);
     pickerState = {
-      selected,
-      filter: { subIds: [], colors: [], size: '', filterCounts: [], outfitGroupIds: [] },
+      page: 'all',
+      subIds: [],
+      colors: [],
+      size: '',
+      filterCounts: [],
+      outfitGroupIds: [],
       query: '',
+      selected,
       onConfirm: typeof opts.onConfirm === 'function' ? opts.onConfirm : null,
       onCancel: typeof opts.onCancel === 'function' ? opts.onCancel : null,
       finished: false,
@@ -3747,6 +3834,18 @@
         y = wy + 62;
       }
       const height = Math.max(320, Math.ceil(y + Math.round(W * 0.05)));
+      const authorSize = Math.max(12, Math.round(W * 0.022));
+      const authorBottom = Math.max(8, Math.round(W * 0.017));
+      ops.push(ctx => {
+        ctx.save();
+        ctx.fillStyle = palette.muted;
+        ctx.globalAlpha = 0.75;
+        ctx.font = '500 ' + authorSize + 'px "Noto Sans SC","Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('软件作者：暮至雨落', W - pad, height - authorBottom);
+        ctx.restore();
+      });
       return { width: W, height, ops };
     }
     const designW = 1080;
